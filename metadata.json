@@ -1,0 +1,6 @@
+{
+  "name": "FileCraft",
+  "description": "Private, offline-only Android file manager with smart sorting, local cleanup, async file operations, and built-in text, markdown, and image previews.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">FileCraft</string>
+    <string name="permission_title">All files access needed</string>
+    <string name="permission_subtitle">FileCraft runs completely offline with zero tracking. Grant All files access so it can browse, organize, copy, move, and clean up folders on your device.</string>
+    <string name="permission_button_grant">Grant Access</string>
+    <string name="permission_button_recheck">Check Again</string>
+    <string name="search_placeholder">Search files and folders</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_move">Move</string>
+    <string name="action_rename">Rename</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_share">Share</string>
+    <string name="action_open">Open with</string>
+    <string name="action_pin">Pin</string>
+    <string name="action_unpin">Unpin</string>
+    <string name="action_new_folder">New folder</string>
+    <string name="action_details">Details</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save">Save</string>
+    <string name="action_confirm">Confirm</string>
+    <string name="action_select_all">Select all</string>
+    <string name="action_paste_here">Paste here</string>
+    <string name="action_move_here">Move here</string>
+    <string name="empty_folder_title">This folder is empty</string>
+    <string name="empty_folder_subtitle">Tap the + button to create a new folder or navigate back.</string>
+</resources>

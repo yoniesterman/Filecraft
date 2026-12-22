@@ -1,0 +1,86 @@
+package com.scriptedgenius.filemanager.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// Folio Expressive Palette — Deep Slate Indigo, Crisp Teal, Warm Amber
+val PrimaryLight = Color(0xFF1A4B8C)
+val OnPrimaryLight = Color(0xFFFFFFFF)
+val PrimaryContainerLight = Color(0xFFD6E4FF)
+val OnPrimaryContainerLight = Color(0xFF001B3D)
+
+val SecondaryLight = Color(0xFF0F766E)
+val OnSecondaryLight = Color(0xFFFFFFFF)
+val SecondaryContainerLight = Color(0xFFCCFBF1)
+val OnSecondaryContainerLight = Color(0xFF042F2E)
+
+val TertiaryLight = Color(0xFFB45309)
+val OnTertiaryLight = Color(0xFFFFFFFF)
+val TertiaryContainerLight = Color(0xFFFEF3C7)
+val OnTertiaryContainerLight = Color(0xFF451A03)
+
+val BackgroundLight = Color(0xFFF3F6FA)
+val OnBackgroundLight = Color(0xFF111827)
+val SurfaceLight = Color(0xFFF3F6FA)
+val OnSurfaceLight = Color(0xFF111827)
+val SurfaceVariantLight = Color(0xFFE3E8F0)
+val OnSurfaceVariantLight = Color(0xFF475569)
+val SurfaceContainerLowestLight = Color(0xFFFFFFFF)
+val SurfaceContainerLowLight = Color(0xFFF8FAFC)
+val SurfaceContainerLight = Color(0xFFEEF2F7)
+val SurfaceContainerHighLight = Color(0xFFE6ECF4)
+val SurfaceContainerHighestLight = Color(0xFFDDE5EF)
+
+val OutlineLight = Color(0xFF7B8798)
+val OutlineVariantLight = Color(0xFFCBD5E1)
+val ErrorLight = Color(0xFFBA1A1A)
+val OnErrorLight = Color(0xFFFFFFFF)
+val ErrorContainerLight = Color(0xFFFFDAD6)
+val OnErrorContainerLight = Color(0xFF410002)
+
+// Dark Palette
+val PrimaryDark = Color(0xFFA8C7FA)
+val OnPrimaryDark = Color(0xFF062E6F)
+val PrimaryContainerDark = Color(0xFF173D73)
+val OnPrimaryContainerDark = Color(0xFFD6E4FF)
+
+val SecondaryDark = Color(0xFF5EEAD4)
+val OnSecondaryDark = Color(0xFF003733)
+val SecondaryContainerDark = Color(0xFF115E59)
+val OnSecondaryContainerDark = Color(0xFFCCFBF1)
+
+val TertiaryDark = Color(0xFFFCD34D)
+val OnTertiaryDark = Color(0xFF451A03)
+val TertiaryContainerDark = Color(0xFF78350F)
+val OnTertiaryContainerDark = Color(0xFFFEF3C7)
+
+val BackgroundDark = Color(0xFF0D1117)
+val OnBackgroundDark = Color(0xFFE6EDF3)
+val SurfaceDark = Color(0xFF0D1117)
+val OnSurfaceDark = Color(0xFFE6EDF3)
+val SurfaceVariantDark = Color(0xFF21262D)
+val OnSurfaceVariantDark = Color(0xFF9AA7B8)
+val SurfaceContainerLowestDark = Color(0xFF090D12)
+val SurfaceContainerLowDark = Color(0xFF131820)
+val SurfaceContainerDark = Color(0xFF19202B)
+val SurfaceContainerHighDark = Color(0xFF222A37)
+val SurfaceContainerHighestDark = Color(0xFF2B3444)
+
+val OutlineDark = Color(0xFF64748B)
+val OutlineVariantDark = Color(0xFF334155)
+val ErrorDark = Color(0xFFFFB4AB)
+val OnErrorDark = Color(0xFF690005)
+val ErrorContainerDark = Color(0xFF93000A)
+val OnErrorContainerDark = Color(0xFFFFDAD6)
+
+// Category & file type semantic accents (high-contrast tonal badges)
+val CatDownloads = Color(0xFF2563EB)
+val CatDocuments = Color(0xFF0284C7)
+val CatImages = Color(0xFF0D9488)
+val CatAudio = Color(0xFF7C3AED)
+val CatVideo = Color(0xFFE11D48)
+val CatApk = Color(0xFF16A34A)
+val CatStorage = Color(0xFF334155)
+val CatArchive = Color(0xFFD97706)
+val CatCode = Color(0xFF4F46E5)
+val CatFolder = Color(0xFFF59E0B)
+val CatPinned = Color(0xFFD97706)
