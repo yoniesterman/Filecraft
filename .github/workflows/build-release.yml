@@ -40,6 +40,55 @@ jobs:
           fi
           ls -lh "$KEYSTORE_FILE"
 
+      - name: Verify keystore, alias, and passwords
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::KEYSTORE_PASSWORD or KEY_PASSWORD secret is missing or empty."
+            exit 1
+          fi
+          echo "Checking keystore entries (using KEYSTORE_PASSWORD):"
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass:env KEYSTORE_PASSWORD
+          TARGET_ALIAS="upload"
+          if [ -n "$KEY_ALIAS" ] && [ "$KEY_ALIAS" != "$TARGET_ALIAS" ]; then
+            echo "::warning::KEY_ALIAS secret differs from 'upload', but app/build.gradle.kts currently hardcodes keyAlias = \"upload\"."
+          fi
+          VERIFY_JAVA="$(mktemp /tmp/VerifyKey.XXXXXX.java)"
+          trap 'rm -f "$VERIFY_JAVA"' EXIT
+          cat << 'EOF' > "$VERIFY_JAVA"
+          import java.io.File;
+          import java.security.Key;
+          import java.security.KeyStore;
+          import java.util.Collections;
+          public class VerifyKey {
+            public static void main(String[] args) throws Exception {
+              File file = new File(System.getenv("KEYSTORE_PATH"));
+              char[] storePass = System.getenv("KEYSTORE_PASSWORD").toCharArray();
+              char[] keyPass = System.getenv("KEY_PASSWORD").toCharArray();
+              String targetAlias = "upload";
+              KeyStore ks = KeyStore.getInstance(file, storePass);
+              if (!ks.containsAlias(targetAlias)) {
+                System.err.println("::error::Keystore does not contain alias '" + targetAlias
+                    + "' (required by app/build.gradle.kts). Available aliases: "
+                    + Collections.list(ks.aliases()));
+                System.exit(1);
+              }
+              Key key = ks.getKey(targetAlias, keyPass);
+              if (key == null) {
+                System.err.println("::error::Entry '" + targetAlias
+                    + "' exists but is not a private key entry (getKey returned null).");
+                System.exit(1);
+              }
+              System.out.println("Verified private key '" + targetAlias + "' (" + key.getAlgorithm() + ") in " + ks.getType() + " keystore.");
+            }
+          }
+          EOF
+          "$JAVA_HOME/bin/java" "$VERIFY_JAVA"
+
       - name: Build signed release APK and AAB
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
