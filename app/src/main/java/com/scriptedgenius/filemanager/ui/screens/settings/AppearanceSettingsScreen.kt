@@ -486,6 +486,11 @@ private fun ThemeSwatchCard(
     modifier: Modifier = Modifier
 ) {
     val (bgSwatch, cardSwatch, accentSwatch) = when (theme) {
+        AppColorTheme.ORIGAMI_SLATE -> Triple(
+            Color(0xFF0F141D),
+            Color(0xFF161E2B),
+            Color(0xFFC99E32)
+        )
         AppColorTheme.DYNAMIC -> Triple(
             MaterialTheme.colorScheme.primaryContainer,
             MaterialTheme.colorScheme.surfaceContainerLowest,

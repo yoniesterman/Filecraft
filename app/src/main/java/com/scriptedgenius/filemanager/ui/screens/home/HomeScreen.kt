@@ -1,8 +1,18 @@
 package com.scriptedgenius.filemanager.ui.screens.home
 
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -28,6 +38,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
 import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.AudioFile
@@ -49,7 +60,6 @@ import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.Splitscreen
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VideoFile
-import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.Folder
@@ -75,14 +85,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.scriptedgenius.filemanager.core.model.CategoryStat
+import com.scriptedgenius.filemanager.core.model.ExternalDriveEntry
+import com.scriptedgenius.filemanager.core.model.ExternalDriveProvider
 import com.scriptedgenius.filemanager.core.model.FileCategory
 import com.scriptedgenius.filemanager.core.model.FileItem
 import com.scriptedgenius.filemanager.core.model.IndexState
@@ -95,12 +116,16 @@ import com.scriptedgenius.filemanager.core.model.ViewMode
 import com.scriptedgenius.filemanager.core.shizuku.ShizukuStatus
 import com.scriptedgenius.filemanager.core.util.Formatters
 import com.scriptedgenius.filemanager.ui.FileManagerViewModel
+import com.scriptedgenius.filemanager.ui.components.AddExternalDriveSheet
 import com.scriptedgenius.filemanager.ui.components.ClipboardPasteBar
+import com.scriptedgenius.filemanager.ui.components.ConfigureDriveDialog
+import com.scriptedgenius.filemanager.ui.components.ExternalDrivesSection
 import com.scriptedgenius.filemanager.ui.components.FileActionSheet
 import com.scriptedgenius.filemanager.ui.components.FileDetailsDialog
 import com.scriptedgenius.filemanager.ui.components.FileListRow
 import com.scriptedgenius.filemanager.ui.components.FileThumbnail
 import com.scriptedgenius.filemanager.ui.components.DeleteConfirmDialog
+import com.scriptedgenius.filemanager.ui.components.RemoveDriveConfirmDialog
 import com.scriptedgenius.filemanager.ui.components.StorageBreakdownCard
 import com.scriptedgenius.filemanager.ui.components.TextInputDialog
 import com.scriptedgenius.filemanager.ui.components.TonalIconBadge
@@ -112,6 +137,9 @@ import com.scriptedgenius.filemanager.ui.theme.CatImages
 import com.scriptedgenius.filemanager.ui.theme.CatPinned
 import com.scriptedgenius.filemanager.ui.theme.CatStorage
 import com.scriptedgenius.filemanager.ui.theme.CatVideo
+import com.scriptedgenius.filemanager.ui.theme.OrigamiGold
+import com.scriptedgenius.filemanager.ui.theme.OrigamiSapphire
+import com.scriptedgenius.filemanager.ui.theme.OrigamiTeal
 
 import com.scriptedgenius.filemanager.core.prefs.LayoutMode
 import com.scriptedgenius.filemanager.ui.theme.LocalDensityMetrics
@@ -129,10 +157,12 @@ fun HomeScreen(
     onOpenAppearance: () -> Unit,
     onOpenTrash: () -> Unit,
     onOpenDualPane: () -> Unit,
+    onOpenExternalDrive: (String) -> Unit,
     onOpenFile: (FileItem) -> Unit
 ) {
     val prefs by viewModel.userPrefs.collectAsStateWithLifecycle()
     val appearance by viewModel.appearanceState.collectAsStateWithLifecycle()
+    val externalDrives by viewModel.externalDrives.collectAsStateWithLifecycle()
     val trashCount by viewModel.trashCount.collectAsStateWithLifecycle()
     val trashTotalBytes by viewModel.trashTotalBytes.collectAsStateWithLifecycle()
     val storage by viewModel.storageOverview.collectAsStateWithLifecycle()
@@ -151,10 +181,79 @@ fun HomeScreen(
     var deleteItem by remember { mutableStateOf<FileItem?>(null) }
     var detailsItem by remember { mutableStateOf<FileItem?>(null) }
 
+    // External drive state & SAF launchers
+    var showAddDriveSheet by remember { mutableStateOf(false) }
+    var selectedDriveProvider by remember { mutableStateOf(ExternalDriveProvider.GOOGLE_DRIVE) }
+    var pendingDrive by remember { mutableStateOf<FileManagerViewModel.PendingExternalDrive?>(null) }
+    var editingDrive by remember { mutableStateOf<ExternalDriveEntry?>(null) }
+    var reconnectingDriveId by remember { mutableStateOf<String?>(null) }
+    var removingDrive by remember { mutableStateOf<ExternalDriveEntry?>(null) }
+
+    val openDriveTreeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        val treeUri = data?.data
+        val targetReconnectId = reconnectingDriveId
+        reconnectingDriveId = null
+        if (treeUri != null) {
+            if (targetReconnectId != null) {
+                viewModel.reconnectExternalDrive(targetReconnectId, treeUri, data.flags)
+            } else {
+                viewModel.prepareExternalDrive(treeUri, data.flags, selectedDriveProvider) { ready ->
+                    pendingDrive = ready
+                }
+            }
+        }
+    }
+
+    val quickOpenFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.quickOpenSingleCloudUri(uri)
+        }
+    }
+
+    val launchTreePicker: () -> Unit = {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+            )
+        }
+        openDriveTreeLauncher.launch(intent)
+    }
+
+    val primaryGlow = MaterialTheme.colorScheme.primary
+    val secondaryGlow = MaterialTheme.colorScheme.secondary
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .drawBehind {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(primaryGlow.copy(alpha = 0.14f), Color.Transparent),
+                        center = Offset(size.width * 0.15f, size.height * 0.06f),
+                        radius = size.width * 0.72f
+                    ),
+                    radius = size.width * 0.72f,
+                    center = Offset(size.width * 0.15f, size.height * 0.06f)
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(secondaryGlow.copy(alpha = 0.10f), Color.Transparent),
+                        center = Offset(size.width * 0.92f, size.height * 0.22f),
+                        radius = size.width * 0.65f
+                    ),
+                    radius = size.width * 0.65f,
+                    center = Offset(size.width * 0.92f, size.height * 0.22f)
+                )
+            }
             .windowInsetsPadding(WindowInsets.statusBars),
         contentAlignment = Alignment.TopCenter
     ) {
@@ -186,7 +285,7 @@ fun HomeScreen(
                     top = 6.dp,
                     bottom = if (clipboard.isEmpty) 36.dp else 104.dp
                 ),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                verticalArrangement = Arrangement.spacedBy(22.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 // Storage Usage Hero Card
@@ -195,6 +294,21 @@ fun HomeScreen(
                         overview = storage,
                         indexState = indexState,
                         onClick = { onOpenFolder(StorageConstants.INTERNAL_ROOT) }
+                    )
+                }
+
+                // External & Cloud Drives (Google Drive, Dropbox, OneDrive, USB/SD, NAS)
+                item(key = "external_drives_section") {
+                    ExternalDrivesSection(
+                        drives = externalDrives,
+                        onAddDriveClick = { showAddDriveSheet = true },
+                        onOpenDrive = { drive -> onOpenExternalDrive(drive.id) },
+                        onEditDrive = { drive -> editingDrive = drive },
+                        onReconnectDrive = { drive ->
+                            reconnectingDriveId = drive.id
+                            launchTreePicker()
+                        },
+                        onRemoveDrive = { drive -> removingDrive = drive }
                     )
                 }
 
@@ -516,6 +630,64 @@ fun HomeScreen(
             onDismiss = { detailsItem = null }
         )
     }
+
+    if (showAddDriveSheet) {
+        AddExternalDriveSheet(
+            selectedProvider = selectedDriveProvider,
+            onSelectProvider = { selectedDriveProvider = it },
+            onDismiss = { showAddDriveSheet = false },
+            onPickFolder = {
+                showAddDriveSheet = false
+                reconnectingDriveId = null
+                launchTreePicker()
+            },
+            onQuickOpenSingleFile = {
+                showAddDriveSheet = false
+                quickOpenFileLauncher.launch(arrayOf("*/*"))
+            }
+        )
+    }
+
+    pendingDrive?.let { pending ->
+        ConfigureDriveDialog(
+            title = "Name this drive",
+            initialLabel = pending.suggestedLabel,
+            initialProvider = pending.detectedProvider,
+            authorityHint = pending.authority,
+            confirmButtonText = "Add drive",
+            onDismiss = { pendingDrive = null },
+            onConfirm = { label, provider ->
+                viewModel.saveNewExternalDrive(label, provider, pending)
+                pendingDrive = null
+            }
+        )
+    }
+
+    editingDrive?.let { target ->
+        ConfigureDriveDialog(
+            title = "Edit external drive",
+            initialLabel = target.label,
+            initialProvider = target.provider,
+            authorityHint = target.authority,
+            confirmButtonText = "Save",
+            onDismiss = { editingDrive = null },
+            onConfirm = { label, provider ->
+                viewModel.updateExternalDriveMetadata(target.id, label, provider)
+                editingDrive = null
+            }
+        )
+    }
+
+    removingDrive?.let { target ->
+        RemoveDriveConfirmDialog(
+            driveLabel = target.label,
+            onDismiss = { removingDrive = null },
+            onConfirm = {
+                viewModel.removeExternalDrive(target.id)
+                removingDrive = null
+            }
+        )
+    }
 }
 
 @Composable
@@ -542,6 +714,21 @@ private fun HomeTopBar(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_filecraft_origami_fg),
+                contentDescription = "FileCraft logo",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF0F141D))
+                    .border(
+                        width = 0.8.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+            )
+            Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = "FileCraft",
                 style = MaterialTheme.typography.headlineMedium,
@@ -589,7 +776,7 @@ private fun HomeTopBar(
                         },
                         leadingIcon = {
                             Icon(
-                                imageVector = if (viewMode == ViewMode.LIST) Icons.Outlined.GridView else Icons.Outlined.ViewList,
+                                imageVector = if (viewMode == ViewMode.LIST) Icons.Outlined.GridView else Icons.AutoMirrored.Outlined.ViewList,
                                 contentDescription = null
                             )
                         },
@@ -662,9 +849,8 @@ private fun HomeTopBar(
         // Tappable Smart Search bar pill
         Surface(
             shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            tonalElevation = 1.dp,
-            shadowElevation = 1.dp,
+            color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(52.dp)
@@ -713,12 +899,29 @@ private fun StorageHeroCard(
     indexState: IndexState,
     onClick: () -> Unit
 ) {
+    val animatedFraction by animateFloatAsState(
+        targetValue = overview.usedFraction.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 800, easing = FastOutSlowInEasing),
+        label = "storage_hero_arc"
+    )
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f)
+
     Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        shape = RoundedCornerShape(26.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    OrigamiSapphire.copy(alpha = 0.42f),
+                    OrigamiTeal.copy(alpha = 0.30f),
+                    OrigamiGold.copy(alpha = 0.34f)
+                )
+            )
+        ),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(26.dp))
             .clickable(onClick = onClick)
             .animateContentSize()
             .testTag("storage_hero_card")
@@ -727,79 +930,144 @@ private fun StorageHeroCard(
             modifier = Modifier.background(
                 Brush.linearGradient(
                     colors = listOf(
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.38f),
+                        MaterialTheme.colorScheme.surfaceContainerLowest,
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.24f)
                     )
                 )
             )
         ) {
-            Column(modifier = Modifier.padding(18.dp)) {
+            Column(modifier = Modifier.padding(20.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    // Flowing Origami Slate mini arc ring gauge
                     Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.primary),
-                        contentAlignment = Alignment.Center
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.size(66.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SdStorage,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(24.dp)
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val stroke = 7.dp.toPx()
+                            val inset = stroke / 2f + 2.dp.toPx()
+                            val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+                            val topLeft = Offset(inset, inset)
+                            drawArc(
+                                color = trackColor,
+                                startAngle = 140f,
+                                sweepAngle = 260f,
+                                useCenter = false,
+                                topLeft = topLeft,
+                                size = arcSize,
+                                style = Stroke(width = stroke, cap = StrokeCap.Round)
+                            )
+                            val sweep = (260f * animatedFraction).coerceAtLeast(if (overview.usedBytes > 0L) 10f else 0f)
+                            if (sweep > 0f) {
+                                drawArc(
+                                    brush = Brush.sweepGradient(
+                                        colors = listOf(OrigamiSapphire, OrigamiTeal, OrigamiGold, OrigamiSapphire)
+                                    ),
+                                    startAngle = 140f,
+                                    sweepAngle = sweep,
+                                    useCenter = false,
+                                    topLeft = topLeft,
+                                    size = arcSize,
+                                    style = Stroke(width = stroke, cap = StrokeCap.Round)
+                                )
+                            }
+                        }
+                        val pct = (overview.usedFraction * 100f).toInt().coerceIn(0, 100)
+                        Text(
+                            text = "$pct%",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
+
+                    Spacer(modifier = Modifier.width(16.dp))
+
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Internal storage",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = if (overview.totalBytes > 0L) {
+                                Formatters.formatBytes(overview.usedBytes)
+                            } else {
+                                "Browse"
+                            },
+                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = if (overview.totalBytes > 0L) {
-                                "${Formatters.formatBytes(overview.usedBytes)} used of ${Formatters.formatBytes(overview.totalBytes)}"
+                                "used of ${Formatters.formatBytes(overview.totalBytes)}"
                             } else {
-                                "Tap to browse /storage/emulated/0"
+                                "Tap to open internal storage"
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowForwardIos,
-                        contentDescription = "Open internal storage",
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
-                        modifier = Modifier.size(16.dp)
-                    )
+
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForwardIos,
+                            contentDescription = "Open internal storage",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
-                LinearProgressIndicator(
-                    progress = { overview.usedFraction },
-                    trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
-                    color = MaterialTheme.colorScheme.primary,
+                // Flowing gradient horizontal progress line
+                Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(8.dp)
+                        .height(7.dp)
                         .clip(RoundedCornerShape(4.dp))
-                )
+                ) {
+                    drawRect(color = trackColor)
+                    val fillW = (size.width * animatedFraction).coerceAtLeast(if (overview.usedBytes > 0L) 12f else 0f)
+                    if (fillW > 0f) {
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(OrigamiSapphire, OrigamiTeal, OrigamiGold)
+                            ),
+                            size = Size(fillW, size.height)
+                        )
+                    }
+                }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = if (overview.freeBytes > 0L) "${Formatters.formatBytes(overview.freeBytes)} free" else "Offline vault",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = OrigamiTeal.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = if (overview.freeBytes > 0L) "${Formatters.formatBytes(overview.freeBytes)} free" else "Offline vault",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
                     Text(
                         text = when {
                             indexState.isIndexing -> "Indexing ${indexState.scannedCount}..."
@@ -807,7 +1075,7 @@ private fun StorageHeroCard(
                             else -> "Ready"
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -853,10 +1121,11 @@ private fun PinnedFolderCard(
 ) {
     val label = Formatters.folderDisplayName(path, StorageConstants.INTERNAL_ROOT)
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
@@ -955,10 +1224,11 @@ private fun CategoryCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .testTag("category_${category.name.lowercase()}")
     ) {
@@ -1023,11 +1293,12 @@ private fun RecentFileCard(
 ) {
     val folderName = Formatters.folderDisplayName(item.parentPath, StorageConstants.INTERNAL_ROOT)
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
         modifier = Modifier
             .width(164.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
@@ -1094,11 +1365,12 @@ private fun RecommendationCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .testTag("rec_${stat.kind.name.lowercase()}")
     ) {
@@ -1158,10 +1430,11 @@ private fun SystemShortcutCard(
 ) {
     val tint = if (shizukuReady) Color(0xFF16A34A) else Color(0xFF64748B)
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
     ) {
         Row(
@@ -1205,10 +1478,11 @@ private fun UtilityShortcutCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
     ) {
         Row(

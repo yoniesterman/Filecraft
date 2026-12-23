@@ -3,6 +3,7 @@ package com.scriptedgenius.filemanager.ui.components
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -46,10 +47,10 @@ import com.scriptedgenius.filemanager.core.model.CategoryStat
 import com.scriptedgenius.filemanager.core.model.FileCategory
 import com.scriptedgenius.filemanager.core.model.StorageOverview
 import com.scriptedgenius.filemanager.core.util.Formatters
+import com.scriptedgenius.filemanager.ui.theme.OrigamiGold
+import com.scriptedgenius.filemanager.ui.theme.OrigamiSapphire
+import com.scriptedgenius.filemanager.ui.theme.OrigamiTeal
 import com.scriptedgenius.filemanager.ui.theme.CatApk
-import com.scriptedgenius.filemanager.ui.theme.CatDocuments
-import com.scriptedgenius.filemanager.ui.theme.CatImages
-import com.scriptedgenius.filemanager.ui.theme.CatStorage
 import kotlin.math.roundToInt
 
 data class StorageSegment(
@@ -92,9 +93,9 @@ fun StorageBreakdownCard(
 
     val segments = remember(mediaBytes, docsBytes, apkBytes, systemAndOtherBytes, freeBytes, systemColor, freeColor) {
         listOf(
-            StorageSegment("media", "Media", mediaBytes, CatImages),
-            StorageSegment("docs", "Documents", docsBytes, CatDocuments),
-            StorageSegment("apks", "APKs", apkBytes, CatApk),
+            StorageSegment("media", "Media", mediaBytes, OrigamiTeal),
+            StorageSegment("docs", "Documents", docsBytes, OrigamiSapphire),
+            StorageSegment("apks", "APKs", apkBytes, OrigamiGold),
             StorageSegment("system", "System & Other", systemAndOtherBytes, systemColor),
             StorageSegment("free", "Free", freeBytes, freeColor, isFree = true)
         )
@@ -115,7 +116,7 @@ fun StorageBreakdownCard(
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        tonalElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
         modifier = modifier
             .fillMaxWidth()
             .testTag("storage_breakdown_card")
@@ -147,10 +148,10 @@ fun StorageBreakdownCard(
                 Text(
                     text = "$usedPct%",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = CatStorage,
+                    color = OrigamiGold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .background(CatStorage.copy(alpha = 0.14f))
+                        .background(OrigamiGold.copy(alpha = 0.16f))
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }

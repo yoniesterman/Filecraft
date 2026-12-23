@@ -20,6 +20,7 @@ enum class LayoutMode(val label: String, val description: String) {
 }
 
 enum class AppColorTheme(val label: String, val description: String) {
+    ORIGAMI_SLATE("Origami Slate", "Deep slate-indigo with sapphire, teal & burnished gold"),
     DYNAMIC("Dynamic", "Material You colors from your wallpaper (Android 12+)"),
     OLED_BLACK("OLED Black", "Pure #000000 background with high-contrast text"),
     EDITORIAL_DARK("Editorial Dark", "Warm charcoal #181715 with subtle amber accents"),
@@ -34,7 +35,7 @@ enum class DisplayDensity(val label: String) {
 
 data class AppearanceState(
     val layoutMode: LayoutMode = LayoutMode.DASHBOARD,
-    val colorTheme: AppColorTheme = AppColorTheme.DYNAMIC,
+    val colorTheme: AppColorTheme = AppColorTheme.ORIGAMI_SLATE,
     val displayDensity: DisplayDensity = DisplayDensity.COMFORTABLE,
     val isLeftHanded: Boolean = false
 )
@@ -59,7 +60,7 @@ class AppearancePreferences(private val context: Context) {
                 } ?: LayoutMode.DASHBOARD,
                 colorTheme = prefs[Keys.COLOR_THEME]?.let {
                     runCatching { AppColorTheme.valueOf(it) }.getOrNull()
-                } ?: AppColorTheme.DYNAMIC,
+                } ?: AppColorTheme.ORIGAMI_SLATE,
                 displayDensity = prefs[Keys.DISPLAY_DENSITY]?.let {
                     runCatching { DisplayDensity.valueOf(it) }.getOrNull()
                 } ?: DisplayDensity.COMFORTABLE,

@@ -57,6 +57,38 @@ fun densityMetricsFor(density: DisplayDensity): DensityMetrics = when (density) 
     )
 }
 
+private val OrigamiSlateColorScheme: ColorScheme = darkColorScheme(
+    primary = PrimaryDark,
+    onPrimary = OnPrimaryDark,
+    primaryContainer = PrimaryContainerDark,
+    onPrimaryContainer = OnPrimaryContainerDark,
+    secondary = SecondaryDark,
+    onSecondary = OnSecondaryDark,
+    secondaryContainer = SecondaryContainerDark,
+    onSecondaryContainer = OnSecondaryContainerDark,
+    tertiary = TertiaryDark,
+    onTertiary = OnTertiaryDark,
+    tertiaryContainer = TertiaryContainerDark,
+    onTertiaryContainer = OnTertiaryContainerDark,
+    background = BackgroundDark,
+    onBackground = OnBackgroundDark,
+    surface = SurfaceDark,
+    onSurface = OnSurfaceDark,
+    surfaceVariant = SurfaceVariantDark,
+    onSurfaceVariant = OnSurfaceVariantDark,
+    surfaceContainerLowest = SurfaceContainerLowestDark,
+    surfaceContainerLow = SurfaceContainerLowDark,
+    surfaceContainer = SurfaceContainerDark,
+    surfaceContainerHigh = SurfaceContainerHighDark,
+    surfaceContainerHighest = SurfaceContainerHighestDark,
+    outline = OutlineDark,
+    outlineVariant = OutlineVariantDark,
+    error = ErrorDark,
+    onError = OnErrorDark,
+    errorContainer = ErrorContainerDark,
+    onErrorContainer = OnErrorContainerDark
+)
+
 private val OledBlackColorScheme: ColorScheme = darkColorScheme(
     primary = Color(0xFF93C5FD),
     onPrimary = Color(0xFF001C3A),
@@ -162,6 +194,7 @@ fun ThemeEngine(
     val context = LocalContext.current
 
     val colorScheme = when (appearance.colorTheme) {
+        AppColorTheme.ORIGAMI_SLATE -> OrigamiSlateColorScheme
         AppColorTheme.OLED_BLACK -> OledBlackColorScheme
         AppColorTheme.EDITORIAL_DARK -> EditorialDarkColorScheme
         AppColorTheme.PAPER_LIGHT -> PaperLightColorScheme
@@ -169,7 +202,7 @@ fun ThemeEngine(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 if (systemDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             } else {
-                if (systemDark) EditorialDarkColorScheme else PaperLightColorScheme
+                if (systemDark) OrigamiSlateColorScheme else PaperLightColorScheme
             }
         }
     }

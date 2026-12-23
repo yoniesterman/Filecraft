@@ -7,10 +7,12 @@ import com.scriptedgenius.filemanager.core.background.DownloadFileObserver
 import com.scriptedgenius.filemanager.core.data.FileOperationWorker
 import com.scriptedgenius.filemanager.core.data.FileRepository
 import com.scriptedgenius.filemanager.core.data.LocalFileRepository
+import com.scriptedgenius.filemanager.core.data.SafDriveRepository
 import com.scriptedgenius.filemanager.core.db.AppDatabase
 import com.scriptedgenius.filemanager.core.db.FileIndexer
 import com.scriptedgenius.filemanager.core.media.ThumbnailLoader
 import com.scriptedgenius.filemanager.core.prefs.AppearancePreferences
+import com.scriptedgenius.filemanager.core.prefs.ExternalDrivePreferences
 import com.scriptedgenius.filemanager.core.prefs.WorkflowPreferences
 import com.scriptedgenius.filemanager.core.routing.AppRouter
 import com.scriptedgenius.filemanager.core.shizuku.ShizukuManager
@@ -26,6 +28,8 @@ class AppContainer(application: Application) {
     val database: AppDatabase by lazy { AppDatabase.getInstance(application) }
     val preferences: WorkflowPreferences by lazy { WorkflowPreferences(application) }
     val appearancePrefs: AppearancePreferences by lazy { AppearancePreferences(application) }
+    val externalDrivePrefs: ExternalDrivePreferences by lazy { ExternalDrivePreferences(application) }
+    val safDriveRepository: SafDriveRepository by lazy { SafDriveRepository(application) }
     val indexer: FileIndexer by lazy { FileIndexer(database.fileIndexDao(), appScope) }
     val downloadObserver: DownloadFileObserver by lazy { DownloadFileObserver(indexer) }
     val repository: FileRepository by lazy { LocalFileRepository(database.fileIndexDao()) }

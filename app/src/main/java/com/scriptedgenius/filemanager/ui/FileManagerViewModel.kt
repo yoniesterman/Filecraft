@@ -1,6 +1,7 @@
 package com.scriptedgenius.filemanager.ui
 
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -15,6 +16,8 @@ import com.scriptedgenius.filemanager.core.db.TrashEntity
 import com.scriptedgenius.filemanager.core.model.CategoryStat
 import com.scriptedgenius.filemanager.core.model.ClipboardMode
 import com.scriptedgenius.filemanager.core.model.ClipboardState
+import com.scriptedgenius.filemanager.core.model.ExternalDriveEntry
+import com.scriptedgenius.filemanager.core.model.ExternalDriveProvider
 import com.scriptedgenius.filemanager.core.model.FileCategory
 import com.scriptedgenius.filemanager.core.model.FileItem
 import com.scriptedgenius.filemanager.core.model.FileOpEvent
@@ -23,6 +26,8 @@ import com.scriptedgenius.filemanager.core.model.IndexState
 import com.scriptedgenius.filemanager.core.model.RecommendationKind
 import com.scriptedgenius.filemanager.core.model.RecommendationStat
 import com.scriptedgenius.filemanager.core.model.ResolvedAppInfo
+import com.scriptedgenius.filemanager.core.model.SafDocumentItem
+import com.scriptedgenius.filemanager.core.model.SafLoadResult
 import com.scriptedgenius.filemanager.core.model.SearchSortOption
 import com.scriptedgenius.filemanager.core.model.SmartFilter
 import com.scriptedgenius.filemanager.core.model.SortOption
@@ -39,6 +44,7 @@ import com.scriptedgenius.filemanager.core.shizuku.ShizukuManager
 import com.scriptedgenius.filemanager.core.shizuku.ShizukuStatus
 import kotlinx.coroutines.Dispatchers
 import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
@@ -81,6 +87,8 @@ class FileManagerViewModel(
 
     private val preferences = container.preferences
     private val appearancePrefs = container.appearancePrefs
+    private val externalDrivePrefs = container.externalDrivePrefs
+    private val safRepo = container.safDriveRepository
     private val trashDao = container.database.trashDao()
     private val downloadObserver = container.downloadObserver
     private val repository = container.repository
@@ -93,6 +101,9 @@ class FileManagerViewModel(
 
     val appearanceState: StateFlow<AppearanceState> = appearancePrefs.appearanceFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppearanceState())
+
+    val externalDrives: StateFlow<List<ExternalDriveEntry>> = externalDrivePrefs.drivesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val trashItems: StateFlow<List<TrashEntity>> = trashDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -599,6 +610,171 @@ class FileManagerViewModel(
 
     fun emitToast(message: String) {
         _toastMessages.tryEmit(message)
+    }
+
+    // External & Cloud Drives (Android SAF)
+    data class PendingExternalDrive(
+        val treeUri: Uri,
+        val authority: String,
+        val suggestedLabel: String,
+        val detectedProvider: ExternalDriveProvider,
+        val canWrite: Boolean
+    )
+
+    fun prepareExternalDrive(
+        treeUri: Uri,
+        grantFlags: Int,
+        preferredProvider: ExternalDriveProvider,
+        onReady: (PendingExternalDrive) -> Unit
+    ) {
+        viewModelScope.launch {
+            val (hasRead, hasWrite) = safRepo.takePersistablePermission(treeUri, grantFlags)
+            if (!hasRead) {
+                emitToast("Could not save persistent access for that folder.")
+                return@launch
+            }
+            val (_, rootName) = safRepo.resolveRootInfo(treeUri)
+            val detected = ExternalDriveProvider.detectFromUri(treeUri).let { auto ->
+                if (auto == ExternalDriveProvider.OTHER) preferredProvider else auto
+            }
+            val suggested = when {
+                rootName.isBlank() || rootName.equals("primary", ignoreCase = true) -> detected.defaultName
+                detected != ExternalDriveProvider.USB_SD && detected != ExternalDriveProvider.OTHER ->
+                    if (rootName.contains(detected.label, ignoreCase = true)) rootName else "${detected.label} ($rootName)"
+                else -> rootName
+            }
+            onReady(
+                PendingExternalDrive(
+                    treeUri = treeUri,
+                    authority = treeUri.authority.orEmpty(),
+                    suggestedLabel = suggested,
+                    detectedProvider = detected,
+                    canWrite = hasWrite
+                )
+            )
+        }
+    }
+
+    fun saveNewExternalDrive(
+        label: String,
+        provider: ExternalDriveProvider,
+        pending: PendingExternalDrive
+    ) {
+        viewModelScope.launch {
+            val entry = ExternalDriveEntry(
+                id = UUID.randomUUID().toString(),
+                label = label.trim().ifBlank { provider.defaultName },
+                provider = provider,
+                treeUri = pending.treeUri.toString(),
+                authority = pending.authority,
+                addedAtMs = System.currentTimeMillis(),
+                canWrite = pending.canWrite,
+                isAccessible = true
+            )
+            externalDrivePrefs.addDrive(entry)
+            emitToast("Added \"${entry.label}\"")
+        }
+    }
+
+    fun updateExternalDriveMetadata(
+        id: String,
+        label: String,
+        provider: ExternalDriveProvider
+    ) {
+        viewModelScope.launch {
+            externalDrivePrefs.updateDriveMetadata(id, label, provider)
+            emitToast("Drive updated")
+        }
+    }
+
+    fun reconnectExternalDrive(id: String, newTreeUri: Uri, grantFlags: Int) {
+        viewModelScope.launch {
+            val (hasRead, hasWrite) = safRepo.takePersistablePermission(newTreeUri, grantFlags)
+            if (!hasRead) {
+                emitToast("Permission could not be saved. Try again.")
+                return@launch
+            }
+            externalDrivePrefs.reconnectDrive(
+                id = id,
+                newTreeUri = newTreeUri.toString(),
+                newAuthority = newTreeUri.authority.orEmpty(),
+                canWrite = hasWrite
+            )
+            emitToast("Drive reconnected")
+        }
+    }
+
+    fun removeExternalDrive(id: String) {
+        viewModelScope.launch {
+            val removed = externalDrivePrefs.removeDrive(id)
+            if (removed != null) {
+                safRepo.releasePersistablePermission(removed.treeUri)
+                emitToast("Removed \"${removed.label}\"")
+            }
+        }
+    }
+
+    suspend fun loadExternalDriveChildren(
+        treeUriString: String,
+        parentDocumentId: String?,
+        showHidden: Boolean
+    ): SafLoadResult = safRepo.listChildren(treeUriString, parentDocumentId, showHidden)
+
+    suspend fun createExternalFolder(
+        treeUriString: String,
+        parentDocumentId: String,
+        name: String
+    ): Boolean {
+        val result = safRepo.createFolder(treeUriString, parentDocumentId, name)
+        result.onSuccess { emitToast("Created folder \"$name\"") }
+            .onFailure { emitToast(it.message ?: "Could not create folder.") }
+        return result.isSuccess
+    }
+
+    suspend fun renameExternalDocument(
+        treeUriString: String,
+        documentId: String,
+        newName: String
+    ): Boolean {
+        val result = safRepo.renameDocument(treeUriString, documentId, newName)
+        result.onSuccess { emitToast("Renamed to \"$newName\"") }
+            .onFailure { emitToast(it.message ?: "Could not rename item.") }
+        return result.isSuccess
+    }
+
+    suspend fun deleteExternalDocument(
+        treeUriString: String,
+        documentId: String
+    ): Boolean {
+        val result = safRepo.deleteDocument(treeUriString, documentId)
+        result.onSuccess { emitToast("Item deleted") }
+            .onFailure { emitToast(it.message ?: "Could not delete item.") }
+        return result.isSuccess
+    }
+
+    suspend fun copyExternalDocToDownloads(doc: SafDocumentItem) {
+        val result = safRepo.copyToLocalDownloads(doc.uri, doc.name)
+        result.onSuccess { file ->
+            indexer.scheduleIncrementalScan(force = false)
+            emitToast("Saved to Download/${file.name}")
+        }.onFailure { err ->
+            emitToast(err.message ?: "Could not save copy to Downloads.")
+        }
+    }
+
+    fun openExternalDocument(doc: SafDocumentItem) {
+        safRepo.openDocument(doc)
+            .onFailure { emitToast(it.message ?: "No app found to open this file.") }
+    }
+
+    fun quickOpenSingleCloudUri(uri: Uri) {
+        safRepo.openSinglePickedUri(uri)
+            .onFailure { emitToast(it.message ?: "Could not open selected file.") }
+    }
+
+    fun shareExternalDocument(doc: SafDocumentItem) {
+        safRepo.shareDocument(doc)
+            .onFailure { emitToast(it.message ?: "Could not share this file.") }
     }
 
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {
