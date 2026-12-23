@@ -7,6 +7,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.scriptedgenius.filemanager.AppContainer
 import com.scriptedgenius.filemanager.core.background.IndexWorker
+import com.scriptedgenius.filemanager.core.cloud.CloudAccount
+import com.scriptedgenius.filemanager.core.cloud.CloudAuthResult
+import com.scriptedgenius.filemanager.core.cloud.CloudFileItem
+import com.scriptedgenius.filemanager.core.cloud.CloudListResult
+import com.scriptedgenius.filemanager.core.cloud.CloudProvider
 import com.scriptedgenius.filemanager.core.data.ConflictChoice
 import com.scriptedgenius.filemanager.core.data.ConflictPromptState
 import com.scriptedgenius.filemanager.core.data.DirectoryLoadResult
@@ -89,6 +94,9 @@ class FileManagerViewModel(
     private val appearancePrefs = container.appearancePrefs
     private val externalDrivePrefs = container.externalDrivePrefs
     private val safRepo = container.safDriveRepository
+    private val cloudAccountPrefs = container.cloudAccountPrefs
+    private val cloudOAuthManager = container.cloudOAuthManager
+    private val cloudDriveClient = container.cloudDriveClient
     private val trashDao = container.database.trashDao()
     private val downloadObserver = container.downloadObserver
     private val repository = container.repository
@@ -104,6 +112,12 @@ class FileManagerViewModel(
 
     val externalDrives: StateFlow<List<ExternalDriveEntry>> = externalDrivePrefs.drivesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val cloudAccounts: StateFlow<List<CloudAccount>> = cloudAccountPrefs.accountsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val customCloudClientIds: StateFlow<Map<CloudProvider, String>> = cloudOAuthManager.customClientIdsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     val trashItems: StateFlow<List<TrashEntity>> = trashDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -775,6 +789,145 @@ class FileManagerViewModel(
     fun shareExternalDocument(doc: SafDocumentItem) {
         safRepo.shareDocument(doc)
             .onFailure { emitToast(it.message ?: "Could not share this file.") }
+    }
+
+    // Cloud Drives (OAuth 2.0 + PKCE direct root browsing)
+    fun isCloudProviderConfigured(provider: CloudProvider): Boolean =
+        cloudOAuthManager.isConfiguredWith(provider, customCloudClientIds.value)
+
+    fun saveCloudClientId(provider: CloudProvider, rawClientId: String) {
+        val cleaned = rawClientId.trim()
+        if (cleaned.isEmpty()) {
+            viewModelScope.launch {
+                cloudAccountPrefs.setCustomClientId(provider, "")
+                emitToast("Cleared custom ${provider.displayName} Client ID")
+            }
+            return
+        }
+        if (cleaned.any { it.isWhitespace() } || cleaned.length < 6 || cleaned.length > 256) {
+            emitToast("Enter a valid ${provider.displayName} Client ID without spaces.")
+            return
+        }
+        viewModelScope.launch {
+            cloudAccountPrefs.setCustomClientId(provider, cleaned)
+            emitToast("Saved ${provider.displayName} Client ID")
+        }
+    }
+
+    fun clearCloudClientId(provider: CloudProvider) {
+        viewModelScope.launch {
+            cloudAccountPrefs.setCustomClientId(provider, "")
+            emitToast("Removed custom ${provider.displayName} Client ID")
+        }
+    }
+
+    fun importPickedUrisToDownloads(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            safRepo.copyPickedUrisToDownloads(uris)
+                .onSuccess { count ->
+                    indexer.scheduleIncrementalScan(force = false)
+                    emitToast(
+                        if (count == 1) "Saved 1 file to Download/"
+                        else "Saved $count files to Download/"
+                    )
+                }
+                .onFailure { err ->
+                    emitToast(err.message ?: "Could not import selected file(s).")
+                }
+        }
+    }
+
+    fun startCloudSignIn(
+        provider: CloudProvider,
+        customLabel: String = "",
+        reconnectAccountId: String? = null
+    ) {
+        viewModelScope.launch {
+            cloudOAuthManager.startSignIn(provider, customLabel, reconnectAccountId)
+                .onFailure { err -> emitToast(err.message ?: "Could not launch ${provider.displayName} sign-in.") }
+        }
+    }
+
+    fun handleOAuthRedirect(uri: Uri) {
+        viewModelScope.launch {
+            when (val result = cloudOAuthManager.handleRedirect(uri)) {
+                is CloudAuthResult.Success -> {
+                    val verb = if (result.isReconnect) "Reconnected" else "Signed in to"
+                    emitToast("$verb ${result.account.label}")
+                }
+                is CloudAuthResult.Error -> {
+                    emitToast(result.message)
+                }
+            }
+        }
+    }
+
+    fun renameCloudAccount(accountId: String, newLabel: String) {
+        viewModelScope.launch {
+            cloudAccountPrefs.updateLabel(accountId, newLabel)
+            emitToast("Account label updated")
+        }
+    }
+
+    fun removeCloudAccount(accountId: String) {
+        viewModelScope.launch {
+            val removed = cloudAccountPrefs.removeAccount(accountId)
+            if (removed != null) {
+                cloudOAuthManager.revokeBestEffort(removed)
+                emitToast("Signed out of ${removed.label}")
+            }
+        }
+    }
+
+    suspend fun listCloudChildren(
+        account: CloudAccount,
+        folderId: String,
+        showHidden: Boolean
+    ): CloudListResult = cloudDriveClient.listChildren(account, folderId, showHidden)
+
+    suspend fun createCloudFolder(
+        account: CloudAccount,
+        parentId: String,
+        name: String
+    ): Boolean {
+        val result = cloudDriveClient.createFolder(account, parentId, name)
+        result.onSuccess { emitToast("Created folder \"$name\"") }
+            .onFailure { emitToast(it.message ?: "Could not create folder.") }
+        return result.isSuccess
+    }
+
+    suspend fun renameCloudItem(
+        account: CloudAccount,
+        item: CloudFileItem,
+        newName: String
+    ): Boolean {
+        val result = cloudDriveClient.renameItem(account, item, newName)
+        result.onSuccess { emitToast("Renamed to \"$newName\"") }
+            .onFailure { emitToast(it.message ?: "Could not rename item.") }
+        return result.isSuccess
+    }
+
+    suspend fun deleteCloudItem(
+        account: CloudAccount,
+        item: CloudFileItem
+    ): Boolean {
+        val result = cloudDriveClient.deleteItem(account, item)
+        val doneMsg = if (account.provider == CloudProvider.GOOGLE_DRIVE) "Moved to Drive Trash" else "Item deleted"
+        result.onSuccess { emitToast(doneMsg) }
+            .onFailure { emitToast(it.message ?: "Could not delete item.") }
+        return result.isSuccess
+    }
+
+    suspend fun downloadCloudItem(account: CloudAccount, item: CloudFileItem): Boolean {
+        val result = cloudDriveClient.downloadToDownloads(account, item)
+        result.onSuccess { file ->
+            indexer.scheduleIncrementalScan(force = false)
+            emitToast("Saved to Download/${file.name}")
+        }.onFailure { err ->
+            emitToast(err.message ?: "Could not download file.")
+        }
+        return result.isSuccess
     }
 
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {

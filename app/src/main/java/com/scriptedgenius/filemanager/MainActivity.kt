@@ -1,5 +1,6 @@
 package com.scriptedgenius.filemanager
 
+import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -45,8 +46,10 @@ import com.scriptedgenius.filemanager.ui.components.OperationProgressOverlay
 import com.scriptedgenius.filemanager.ui.screens.browser.BrowserScreen
 import com.scriptedgenius.filemanager.ui.screens.browser.DualPaneBrowserScreen
 import com.scriptedgenius.filemanager.ui.screens.collection.FilteredListScreen
+import com.scriptedgenius.filemanager.ui.screens.external.CloudDriveBrowserScreen
 import com.scriptedgenius.filemanager.ui.screens.external.ExternalDriveBrowserScreen
 import com.scriptedgenius.filemanager.ui.screens.home.HomeScreen
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.scriptedgenius.filemanager.ui.screens.permission.PermissionGateScreen
 import com.scriptedgenius.filemanager.ui.screens.preview.ImagePreviewScreen
 import com.scriptedgenius.filemanager.ui.screens.preview.MarkdownPreviewScreen
@@ -58,9 +61,12 @@ import com.scriptedgenius.filemanager.ui.screens.trash.TrashScreen
 import com.scriptedgenius.filemanager.ui.theme.ThemeEngine
 
 class MainActivity : ComponentActivity() {
+    private val pendingOAuthRedirect = MutableStateFlow<Uri?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        captureOAuthIntent(intent)
 
         IndexWorker.schedulePeriodic(this)
         val appContainer = (application as FolioApplication).container
@@ -69,6 +75,12 @@ class MainActivity : ComponentActivity() {
             val vm: FileManagerViewModel = viewModel(
                 factory = FileManagerViewModel.Factory(appContainer)
             )
+            val oauthUri by pendingOAuthRedirect.collectAsStateWithLifecycle()
+            LaunchedEffect(oauthUri) {
+                val uri = oauthUri ?: return@LaunchedEffect
+                pendingOAuthRedirect.value = null
+                vm.handleOAuthRedirect(uri)
+            }
             val appearance by vm.appearanceState.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val isDarkUi = when (appearance.colorTheme) {
@@ -95,6 +107,20 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureOAuthIntent(intent)
+    }
+
+    private fun captureOAuthIntent(intent: Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme == "com.scriptedgenius.filemanager" && data.host == "oauth") {
+            pendingOAuthRedirect.value = data
+            intent.data = null
+        }
+    }
 }
 
 private object Routes {
@@ -107,12 +133,16 @@ private object Routes {
     const val TRASH = "trash"
     const val DUAL_PANE = "dual_pane"
     const val EXTERNAL_DRIVE = "external_drive/{driveId}"
+    const val CLOUD_DRIVE = "cloud_drive/{accountId}"
     const val PREVIEW_TEXT = "preview_text?path={path}"
     const val PREVIEW_MARKDOWN = "preview_markdown?path={path}"
     const val PREVIEW_IMAGE = "preview_image?path={path}&dir={dir}"
 
     fun externalDrive(driveId: String): String =
         "external_drive/${Uri.encode(driveId)}"
+
+    fun cloudDrive(accountId: String): String =
+        "cloud_drive/${Uri.encode(accountId)}"
 
     fun search(filter: SmartFilter? = null): String =
         if (filter != null) "search?filter=${filter.name}" else "search?filter="
@@ -234,6 +264,9 @@ private fun FolioAppRoot(viewModel: FileManagerViewModel) {
                         onOpenExternalDrive = { driveId ->
                             navController.navigate(Routes.externalDrive(driveId))
                         },
+                        onOpenCloudDrive = { accountId ->
+                            navController.navigate(Routes.cloudDrive(accountId))
+                        },
                         onOpenFile = handleFileOpen
                     )
                 }
@@ -341,6 +374,18 @@ private fun FolioAppRoot(viewModel: FileManagerViewModel) {
                     ExternalDriveBrowserScreen(
                         viewModel = viewModel,
                         driveId = driveId,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(
+                    route = Routes.CLOUD_DRIVE,
+                    arguments = listOf(navArgument("accountId") { type = NavType.StringType })
+                ) { entry ->
+                    val accountId = entry.arguments?.getString("accountId")?.let { Uri.decode(it) }.orEmpty()
+                    CloudDriveBrowserScreen(
+                        viewModel = viewModel,
+                        accountId = accountId,
                         onBack = { navController.popBackStack() }
                     )
                 }

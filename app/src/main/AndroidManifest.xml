@@ -7,13 +7,9 @@
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
 
-    <!-- Remove any transitive network/tracking permissions to stay strictly offline -->
-    <uses-permission
-        android:name="android.permission.INTERNET"
-        tools:node="remove" />
-    <uses-permission
-        android:name="android.permission.ACCESS_NETWORK_STATE"
-        tools:node="remove" />
+    <!-- Used strictly for user-initiated OAuth cloud drive sign-in and file browsing (no telemetry) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <queries>
         <!-- Shizuku service package visibility (Android 11+) -->
@@ -83,11 +79,21 @@
         <activity
             android:name="com.scriptedgenius.filemanager.MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.FolioFiles">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- OAuth 2.0 + PKCE redirect URI handler for Google Drive, Dropbox, and OneDrive -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="com.scriptedgenius.filemanager"
+                    android:host="oauth" />
             </intent-filter>
         </activity>
 

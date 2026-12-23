@@ -4,6 +4,9 @@ import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import com.scriptedgenius.filemanager.core.background.DownloadFileObserver
+import com.scriptedgenius.filemanager.core.cloud.CloudAccountPreferences
+import com.scriptedgenius.filemanager.core.cloud.CloudDriveClient
+import com.scriptedgenius.filemanager.core.cloud.CloudOAuthManager
 import com.scriptedgenius.filemanager.core.data.FileOperationWorker
 import com.scriptedgenius.filemanager.core.data.FileRepository
 import com.scriptedgenius.filemanager.core.data.LocalFileRepository
@@ -30,6 +33,9 @@ class AppContainer(application: Application) {
     val appearancePrefs: AppearancePreferences by lazy { AppearancePreferences(application) }
     val externalDrivePrefs: ExternalDrivePreferences by lazy { ExternalDrivePreferences(application) }
     val safDriveRepository: SafDriveRepository by lazy { SafDriveRepository(application) }
+    val cloudAccountPrefs: CloudAccountPreferences by lazy { CloudAccountPreferences(application) }
+    val cloudOAuthManager: CloudOAuthManager by lazy { CloudOAuthManager(application, cloudAccountPrefs) }
+    val cloudDriveClient: CloudDriveClient by lazy { CloudDriveClient(cloudOAuthManager) }
     val indexer: FileIndexer by lazy { FileIndexer(database.fileIndexDao(), appScope) }
     val downloadObserver: DownloadFileObserver by lazy { DownloadFileObserver(indexer) }
     val repository: FileRepository by lazy { LocalFileRepository(database.fileIndexDao()) }

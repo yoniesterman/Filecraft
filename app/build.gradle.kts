@@ -16,8 +16,8 @@ android {
     applicationId = "com.scriptedgenius.filemanager"
     minSdk = 26
     targetSdk = 37
-    versionCode = 13
-    versionName = "4.5.0"
+    versionCode = 15
+    versionName = "4.7.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

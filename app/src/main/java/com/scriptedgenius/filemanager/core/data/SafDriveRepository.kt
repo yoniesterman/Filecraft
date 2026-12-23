@@ -329,6 +329,33 @@ class SafDriveRepository(private val context: Context) {
         context.startActivity(chooser)
     }
 
+    fun resolveDisplayName(uri: Uri): String {
+        val queried = runCatching {
+            resolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getString(0)?.takeIf { it.isNotBlank() } else null
+            }
+        }.getOrNull()
+        val fallback = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':').orEmpty()
+        val raw = (queried ?: fallback).ifBlank { "imported_file" }
+        return raw.replace(Regex("[\\\\/\\u0000-\\u001F]"), "_").take(180)
+    }
+
+    suspend fun copyPickedUrisToDownloads(uris: List<Uri>): Result<Int> = withContext(Dispatchers.IO) {
+        var successCount = 0
+        var lastError: Throwable? = null
+        for (uri in uris) {
+            val name = resolveDisplayName(uri)
+            val result = copyToLocalDownloads(uri.toString(), name)
+            if (result.isSuccess) {
+                successCount++
+            } else {
+                lastError = result.exceptionOrNull()
+            }
+        }
+        if (successCount > 0) Result.success(successCount)
+        else Result.failure(lastError ?: IllegalStateException("Could not import selected file(s)."))
+    }
+
     fun shareDocument(doc: SafDocumentItem): Result<Unit> = runCatching {
         val uri = Uri.parse(doc.uri)
         val send = Intent(Intent.ACTION_SEND).apply {

@@ -101,6 +101,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import androidx.compose.material.icons.rounded.Key
+import com.scriptedgenius.filemanager.core.cloud.CloudAccount
+import com.scriptedgenius.filemanager.core.cloud.CloudProvider
 import com.scriptedgenius.filemanager.core.model.CategoryStat
 import com.scriptedgenius.filemanager.core.model.ExternalDriveEntry
 import com.scriptedgenius.filemanager.core.model.ExternalDriveProvider
@@ -118,6 +121,7 @@ import com.scriptedgenius.filemanager.core.util.Formatters
 import com.scriptedgenius.filemanager.ui.FileManagerViewModel
 import com.scriptedgenius.filemanager.ui.components.AddExternalDriveSheet
 import com.scriptedgenius.filemanager.ui.components.ClipboardPasteBar
+import com.scriptedgenius.filemanager.ui.components.CloudAuthSetupSheet
 import com.scriptedgenius.filemanager.ui.components.ConfigureDriveDialog
 import com.scriptedgenius.filemanager.ui.components.ExternalDrivesSection
 import com.scriptedgenius.filemanager.ui.components.FileActionSheet
@@ -158,11 +162,14 @@ fun HomeScreen(
     onOpenTrash: () -> Unit,
     onOpenDualPane: () -> Unit,
     onOpenExternalDrive: (String) -> Unit,
+    onOpenCloudDrive: (String) -> Unit,
     onOpenFile: (FileItem) -> Unit
 ) {
     val prefs by viewModel.userPrefs.collectAsStateWithLifecycle()
     val appearance by viewModel.appearanceState.collectAsStateWithLifecycle()
     val externalDrives by viewModel.externalDrives.collectAsStateWithLifecycle()
+    val cloudAccounts by viewModel.cloudAccounts.collectAsStateWithLifecycle()
+    val customCloudClientIds by viewModel.customCloudClientIds.collectAsStateWithLifecycle()
     val trashCount by viewModel.trashCount.collectAsStateWithLifecycle()
     val trashTotalBytes by viewModel.trashTotalBytes.collectAsStateWithLifecycle()
     val storage by viewModel.storageOverview.collectAsStateWithLifecycle()
@@ -188,6 +195,10 @@ fun HomeScreen(
     var editingDrive by remember { mutableStateOf<ExternalDriveEntry?>(null) }
     var reconnectingDriveId by remember { mutableStateOf<String?>(null) }
     var removingDrive by remember { mutableStateOf<ExternalDriveEntry?>(null) }
+    var renamingCloudAccount by remember { mutableStateOf<CloudAccount?>(null) }
+    var removingCloudAccount by remember { mutableStateOf<CloudAccount?>(null) }
+    var showAuthSetupSheet by remember { mutableStateOf(false) }
+    var authSetupFocusProvider by remember { mutableStateOf<CloudProvider?>(null) }
 
     val openDriveTreeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -212,6 +223,20 @@ fun HomeScreen(
     ) { uri ->
         if (uri != null) {
             viewModel.quickOpenSingleCloudUri(uri)
+        }
+    }
+
+    val importFilesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.importPickedUrisToDownloads(uris)
+        }
+    }
+
+    val isProviderConfiguredReactive: (CloudProvider) -> Boolean = remember(customCloudClientIds) {
+        { provider ->
+            customCloudClientIds[provider]?.isNotBlank() == true || viewModel.isCloudProviderConfigured(provider)
         }
     }
 
@@ -275,6 +300,10 @@ fun HomeScreen(
                 onOpenWorkflowSettings = onOpenWorkflowSettings,
                 onOpenAppearance = onOpenAppearance,
                 onOpenTrash = onOpenTrash,
+                onOpenAuthSetup = {
+                    authSetupFocusProvider = null
+                    showAuthSetupSheet = true
+                },
                 onReindex = viewModel::triggerReindex
             )
 
@@ -300,8 +329,26 @@ fun HomeScreen(
                 // External & Cloud Drives (Google Drive, Dropbox, OneDrive, USB/SD, NAS)
                 item(key = "external_drives_section") {
                     ExternalDrivesSection(
+                        cloudAccounts = cloudAccounts,
                         drives = externalDrives,
                         onAddDriveClick = { showAddDriveSheet = true },
+                        onOpenAuthSetup = {
+                            authSetupFocusProvider = null
+                            showAuthSetupSheet = true
+                        },
+                        onOpenNativePicker = {
+                            quickOpenFileLauncher.launch(arrayOf("*/*"))
+                        },
+                        onOpenCloudAccount = { account -> onOpenCloudDrive(account.id) },
+                        onEditCloudAccount = { account -> renamingCloudAccount = account },
+                        onReconnectCloudAccount = { account ->
+                            viewModel.startCloudSignIn(
+                                provider = account.provider,
+                                customLabel = account.label,
+                                reconnectAccountId = account.id
+                            )
+                        },
+                        onRemoveCloudAccount = { account -> removingCloudAccount = account },
                         onOpenDrive = { drive -> onOpenExternalDrive(drive.id) },
                         onEditDrive = { drive -> editingDrive = drive },
                         onReconnectDrive = { drive ->
@@ -635,16 +682,47 @@ fun HomeScreen(
         AddExternalDriveSheet(
             selectedProvider = selectedDriveProvider,
             onSelectProvider = { selectedDriveProvider = it },
+            isCloudConfigured = isProviderConfiguredReactive,
+            onCloudSignIn = { provider, label ->
+                showAddDriveSheet = false
+                viewModel.startCloudSignIn(provider, customLabel = label)
+            },
+            onOpenAuthSetup = { provider ->
+                showAddDriveSheet = false
+                authSetupFocusProvider = provider
+                showAuthSetupSheet = true
+            },
             onDismiss = { showAddDriveSheet = false },
             onPickFolder = {
                 showAddDriveSheet = false
                 reconnectingDriveId = null
                 launchTreePicker()
             },
+            onImportFilesWithPicker = {
+                showAddDriveSheet = false
+                importFilesLauncher.launch(arrayOf("*/*"))
+            },
             onQuickOpenSingleFile = {
                 showAddDriveSheet = false
                 quickOpenFileLauncher.launch(arrayOf("*/*"))
             }
+        )
+    }
+
+    if (showAuthSetupSheet) {
+        CloudAuthSetupSheet(
+            customClientIds = customCloudClientIds,
+            isConfigured = isProviderConfiguredReactive,
+            initialFocusProvider = authSetupFocusProvider,
+            onSaveClientId = viewModel::saveCloudClientId,
+            onClearClientId = viewModel::clearCloudClientId,
+            onCopiedRedirectUri = { provider ->
+                viewModel.emitToast("Copied ${provider.displayName} redirect URI")
+            },
+            onUseNativePicker = {
+                quickOpenFileLauncher.launch(arrayOf("*/*"))
+            },
+            onDismiss = { showAuthSetupSheet = false }
         )
     }
 
@@ -688,6 +766,31 @@ fun HomeScreen(
             }
         )
     }
+
+    renamingCloudAccount?.let { target ->
+        TextInputDialog(
+            title = "Rename account label",
+            initialValue = target.label,
+            confirmLabel = "Save",
+            placeholder = "e.g. ${target.provider.displayName} — Work",
+            onDismiss = { renamingCloudAccount = null },
+            onConfirm = { newLabel ->
+                viewModel.renameCloudAccount(target.id, newLabel)
+                renamingCloudAccount = null
+            }
+        )
+    }
+
+    removingCloudAccount?.let { target ->
+        RemoveDriveConfirmDialog(
+            driveLabel = target.label,
+            onDismiss = { removingCloudAccount = null },
+            onConfirm = {
+                viewModel.removeCloudAccount(target.id)
+                removingCloudAccount = null
+            }
+        )
+    }
 }
 
 @Composable
@@ -703,6 +806,7 @@ private fun HomeTopBar(
     onOpenWorkflowSettings: () -> Unit,
     onOpenAppearance: () -> Unit,
     onOpenTrash: () -> Unit,
+    onOpenAuthSetup: () -> Unit,
     onReindex: () -> Unit
 ) {
     Column(
@@ -714,10 +818,8 @@ private fun HomeTopBar(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.ic_filecraft_origami_fg),
-                contentDescription = "FileCraft logo",
-                contentScale = ContentScale.Crop,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(38.dp)
                     .clip(RoundedCornerShape(12.dp))
@@ -727,7 +829,15 @@ private fun HomeTopBar(
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f),
                         shape = RoundedCornerShape(12.dp)
                     )
-            )
+                    .padding(4.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_filecraft_mark_fg),
+                    contentDescription = "FileCraft logo",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
             Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = "FileCraft",
@@ -828,6 +938,16 @@ private fun HomeTopBar(
                         onClick = {
                             onOverflowToggle(false)
                             onOpenTrash()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Cloud sign-in setup") },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Rounded.Key, contentDescription = null)
+                        },
+                        onClick = {
+                            onOverflowToggle(false)
+                            onOpenAuthSetup()
                         }
                     )
                     DropdownMenuItem(
