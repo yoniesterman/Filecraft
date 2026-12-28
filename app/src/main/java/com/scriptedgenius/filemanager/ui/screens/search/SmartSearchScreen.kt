@@ -28,12 +28,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +63,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.scriptedgenius.filemanager.core.model.FileItem
 import com.scriptedgenius.filemanager.core.model.SearchSortOption
 import com.scriptedgenius.filemanager.core.model.SmartFilter
+import com.scriptedgenius.filemanager.core.model.SortOrder
 import com.scriptedgenius.filemanager.core.model.StorageConstants
 import com.scriptedgenius.filemanager.ui.FileManagerViewModel
 import com.scriptedgenius.filemanager.ui.components.BatchRenameDialog
@@ -202,12 +207,31 @@ fun SmartSearchScreen(
                             onDismissRequest = { sortMenuExpanded = false }
                         ) {
                             SearchSortOption.entries.forEach { option ->
+                                val isSelected = option == state.sortOption
                                 DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = if (option == state.sortOption) "✓ ${option.label}" else option.label
-                                        )
+                                    text = { Text(option.label) },
+                                    leadingIcon = {
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "Selected",
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
                                     },
+                                    trailingIcon = if (isSelected) {
+                                        {
+                                            Icon(
+                                                imageVector = if (state.sortOrder == SortOrder.ASC) {
+                                                    Icons.Rounded.ArrowUpward
+                                                } else {
+                                                    Icons.Rounded.ArrowDownward
+                                                },
+                                                contentDescription = if (state.sortOrder == SortOrder.ASC) "Ascending" else "Descending",
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    } else null,
                                     onClick = {
                                         viewModel.updateSearchSort(option)
                                         sortMenuExpanded = false
@@ -252,15 +276,32 @@ fun SmartSearchScreen(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Text(
-                    text = "Sorted by ${state.sortOption.label}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { sortMenuExpanded = true }
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                )
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .testTag("search_sort_indicator")
+                ) {
+                    Icon(
+                        imageVector = if (state.sortOrder == SortOrder.ASC) {
+                            Icons.Rounded.ArrowUpward
+                        } else {
+                            Icons.Rounded.ArrowDownward
+                        },
+                        contentDescription = if (state.sortOrder == SortOrder.ASC) "Ascending" else "Descending",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Sorted by ${state.sortOption.label}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
 
             // Search Results List

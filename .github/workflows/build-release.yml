@@ -57,6 +57,8 @@ jobs:
           if [ -n "$KEY_ALIAS" ] && [ "$KEY_ALIAS" != "$TARGET_ALIAS" ]; then
             echo "::warning::KEY_ALIAS secret differs from 'upload', but app/build.gradle.kts currently hardcodes keyAlias = \"upload\"."
           fi
+          echo "Public release certificate fingerprints for Google Cloud Console (Package: com.scriptedgenius.filemanager):"
+          keytool -list -v -keystore "$KEYSTORE_PATH" -alias "$TARGET_ALIAS" -storepass:env KEYSTORE_PASSWORD | grep -E "SHA1:|SHA256:" || true
           VERIFY_JAVA="$(mktemp /tmp/VerifyKey.XXXXXX.java)"
           trap 'rm -f "$VERIFY_JAVA"' EXIT
           cat << 'EOF' > "$VERIFY_JAVA"

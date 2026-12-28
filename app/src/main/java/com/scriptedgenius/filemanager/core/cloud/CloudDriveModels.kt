@@ -72,6 +72,11 @@ enum class CloudProvider(
     }
 }
 
+enum class CloudAuthMode {
+    OAUTH_PKCE,
+    DEVICE_ACCOUNT
+}
+
 data class CloudAccount(
     val id: String,
     val provider: CloudProvider,
@@ -82,7 +87,8 @@ data class CloudAccount(
     val refreshToken: String = "",
     val expiresAtMs: Long = 0L,
     val addedAtMs: Long = System.currentTimeMillis(),
-    val needsReauth: Boolean = false
+    val needsReauth: Boolean = false,
+    val authMode: CloudAuthMode = CloudAuthMode.OAUTH_PKCE
 ) {
     val isTokenExpired: Boolean
         get() = expiresAtMs > 0L && System.currentTimeMillis() >= (expiresAtMs - 60_000L)

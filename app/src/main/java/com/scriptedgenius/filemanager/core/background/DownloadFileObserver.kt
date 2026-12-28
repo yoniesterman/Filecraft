@@ -11,8 +11,9 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * Lightweight foreground FileObserver watching Download/ and Documents/ so new files
- * appear instantaneously in Just Downloaded and Recent without a full storage rescan.
+ * Foreground FileObserver watching Download/ (plus subdirs), Documents/, and Pictures/.
+ * Also runs an immediate priority scan on start/refresh so files downloaded while FileCraft
+ * was in the background appear instantaneously in Just Downloaded and Most Recent.
  */
 class DownloadFileObserver(
     private val indexer: FileIndexer
@@ -24,21 +25,50 @@ class DownloadFileObserver(
         FileObserver.CLOSE_WRITE or
         FileObserver.MOVED_TO or
         FileObserver.MOVED_FROM or
-        FileObserver.DELETE
+        FileObserver.DELETE or
+        FileObserver.ATTRIB
 
     fun startWatching() {
         stopWatching()
-        val watchedDirs = listOf(
+        val baseDirs = listOf(
             File(StorageConstants.DOWNLOADS_DIR),
-            File(StorageConstants.DOCUMENTS_DIR)
+            File(StorageConstants.DOCUMENTS_DIR),
+            File(StorageConstants.PICTURES_DIR)
         ).filter { it.exists() && it.isDirectory && it.canRead() }
 
-        watchedDirs.forEach { dir ->
+        val watchedDirs = linkedSetOf<File>()
+        watchedDirs.addAll(baseDirs)
+
+        // Include subdirectories inside Download/ so nested downloads are picked up immediately
+        val downloadsDir = File(StorageConstants.DOWNLOADS_DIR)
+        if (downloadsDir.exists() && downloadsDir.isDirectory && downloadsDir.canRead()) {
+            downloadsDir.listFiles()
+                ?.filter { it.isDirectory && !it.name.startsWith(".") }
+                ?.take(20)
+                ?.forEach { sub ->
+                    watchedDirs.add(sub)
+                    sub.listFiles()
+                        ?.filter { it.isDirectory && !it.name.startsWith(".") }
+                        ?.take(8)
+                        ?.forEach { watchedDirs.add(it) }
+                }
+        }
+
+        watchedDirs.take(32).forEach { dir ->
             val observer = createObserver(dir)
             runCatching {
                 observer.startWatching()
                 observers.add(observer)
             }
+        }
+
+        // Catch any files downloaded while FileCraft was backgrounded or stopped
+        refreshPriorityDirs()
+    }
+
+    fun refreshPriorityDirs() {
+        scope.launch {
+            indexer.scanPriorityFolders()
         }
     }
 
@@ -49,8 +79,9 @@ class DownloadFileObserver(
 
     private fun createObserver(dir: File): FileObserver {
         val handle: (Int, String?) -> Unit = { event, relativeName ->
-            if (!relativeName.isNullOrBlank() && !relativeName.endsWith(".tmp")) {
-                val fullPath = File(dir, relativeName).absolutePath
+            if (!relativeName.isNullOrBlank() && !FileIndexer.isTransientPartialFile(relativeName)) {
+                val fullFile = File(dir, relativeName)
+                val fullPath = fullFile.absolutePath
                 scope.launch {
                     val masked = event and FileObserver.ALL_EVENTS
                     if (masked == FileObserver.DELETE || masked == FileObserver.MOVED_FROM) {

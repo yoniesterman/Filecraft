@@ -7,6 +7,7 @@ import com.scriptedgenius.filemanager.core.background.DownloadFileObserver
 import com.scriptedgenius.filemanager.core.cloud.CloudAccountPreferences
 import com.scriptedgenius.filemanager.core.cloud.CloudDriveClient
 import com.scriptedgenius.filemanager.core.cloud.CloudOAuthManager
+import com.scriptedgenius.filemanager.core.cloud.DeviceGoogleAuthManager
 import com.scriptedgenius.filemanager.core.data.FileOperationWorker
 import com.scriptedgenius.filemanager.core.data.FileRepository
 import com.scriptedgenius.filemanager.core.data.LocalFileRepository
@@ -34,7 +35,8 @@ class AppContainer(application: Application) {
     val externalDrivePrefs: ExternalDrivePreferences by lazy { ExternalDrivePreferences(application) }
     val safDriveRepository: SafDriveRepository by lazy { SafDriveRepository(application) }
     val cloudAccountPrefs: CloudAccountPreferences by lazy { CloudAccountPreferences(application) }
-    val cloudOAuthManager: CloudOAuthManager by lazy { CloudOAuthManager(application, cloudAccountPrefs) }
+    val deviceGoogleAuthManager: DeviceGoogleAuthManager by lazy { DeviceGoogleAuthManager(application, cloudAccountPrefs) }
+    val cloudOAuthManager: CloudOAuthManager by lazy { CloudOAuthManager(application, cloudAccountPrefs, deviceGoogleAuthManager) }
     val cloudDriveClient: CloudDriveClient by lazy { CloudDriveClient(cloudOAuthManager) }
     val indexer: FileIndexer by lazy { FileIndexer(database.fileIndexDao(), appScope) }
     val downloadObserver: DownloadFileObserver by lazy { DownloadFileObserver(indexer) }

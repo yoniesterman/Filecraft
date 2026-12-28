@@ -36,13 +36,16 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.core.content.IntentCompat
 import com.scriptedgenius.filemanager.core.background.IndexWorker
 import com.scriptedgenius.filemanager.core.model.FileItem
+import com.scriptedgenius.filemanager.core.model.IncomingSharePayload
 import com.scriptedgenius.filemanager.core.model.SmartFilter
 import com.scriptedgenius.filemanager.core.model.StorageConstants
 import com.scriptedgenius.filemanager.ui.FileManagerViewModel
 import com.scriptedgenius.filemanager.ui.components.ConflictDialog
 import com.scriptedgenius.filemanager.ui.components.OperationProgressOverlay
+import com.scriptedgenius.filemanager.ui.components.SaveSharedFilesSheet
 import com.scriptedgenius.filemanager.ui.screens.browser.BrowserScreen
 import com.scriptedgenius.filemanager.ui.screens.browser.DualPaneBrowserScreen
 import com.scriptedgenius.filemanager.ui.screens.collection.FilteredListScreen
@@ -61,12 +64,21 @@ import com.scriptedgenius.filemanager.ui.screens.trash.TrashScreen
 import com.scriptedgenius.filemanager.ui.theme.ThemeEngine
 
 class MainActivity : ComponentActivity() {
+    private data class RawShareIntent(
+        val uris: List<Uri>,
+        val sharedText: String?,
+        val sharedSubject: String?,
+        val mimeType: String
+    )
+
     private val pendingOAuthRedirect = MutableStateFlow<Uri?>(null)
+    private val pendingRawShare = MutableStateFlow<RawShareIntent?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         captureOAuthIntent(intent)
+        captureShareIntent(intent)
 
         IndexWorker.schedulePeriodic(this)
         val appContainer = (application as FolioApplication).container
@@ -81,6 +93,25 @@ class MainActivity : ComponentActivity() {
                 pendingOAuthRedirect.value = null
                 vm.handleOAuthRedirect(uri)
             }
+
+            val rawShare by pendingRawShare.collectAsStateWithLifecycle()
+            var resolvedShare by remember { mutableStateOf<IncomingSharePayload?>(null) }
+            LaunchedEffect(rawShare) {
+                val incoming = rawShare ?: return@LaunchedEffect
+                pendingRawShare.value = null
+                val payload = vm.buildIncomingSharePayload(
+                    uris = incoming.uris,
+                    sharedText = incoming.sharedText,
+                    sharedSubject = incoming.sharedSubject,
+                    fallbackMimeType = incoming.mimeType
+                )
+                if (!payload.isEmpty) {
+                    resolvedShare = payload
+                } else {
+                    vm.emitToast("Nothing shareable was received.")
+                }
+            }
+
             val appearance by vm.appearanceState.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val isDarkUi = when (appearance.colorTheme) {
@@ -103,7 +134,11 @@ class MainActivity : ComponentActivity() {
                 )
             }
             ThemeEngine(appearance = appearance) {
-                FolioAppRoot(viewModel = vm)
+                FolioAppRoot(
+                    viewModel = vm,
+                    incomingShare = resolvedShare,
+                    onConsumeIncomingShare = { resolvedShare = null }
+                )
             }
         }
     }
@@ -112,6 +147,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         captureOAuthIntent(intent)
+        captureShareIntent(intent)
     }
 
     private fun captureOAuthIntent(intent: Intent?) {
@@ -119,6 +155,48 @@ class MainActivity : ComponentActivity() {
         if (data.scheme == "com.scriptedgenius.filemanager" && data.host == "oauth") {
             pendingOAuthRedirect.value = data
             intent.data = null
+        }
+    }
+
+    private fun captureShareIntent(intent: Intent?) {
+        val action = intent?.action ?: return
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+
+        val uris = linkedSetOf<Uri>()
+        when (action) {
+            Intent.ACTION_SEND -> {
+                IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let {
+                    uris.add(it)
+                }
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                    ?.forEach { uris.add(it) }
+            }
+        }
+        // Fallback for apps that attach URIs strictly via ClipData
+        if (uris.isEmpty()) {
+            val clip = intent.clipData
+            if (clip != null) {
+                for (i in 0 until clip.itemCount) {
+                    clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                }
+            }
+        }
+
+        val sharedText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }
+        val sharedSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.takeIf { it.isNotBlank() }
+        val mime = intent.type?.takeIf { it.isNotBlank() } ?: "*/*"
+
+        if (uris.isNotEmpty() || sharedText != null) {
+            pendingRawShare.value = RawShareIntent(
+                uris = uris.toList(),
+                sharedText = sharedText,
+                sharedSubject = sharedSubject,
+                mimeType = mime
+            )
+            // Prevent re-triggering on configuration change
+            intent.action = null
         }
     }
 }
@@ -164,10 +242,15 @@ private object Routes {
 }
 
 @Composable
-private fun FolioAppRoot(viewModel: FileManagerViewModel) {
+private fun FolioAppRoot(
+    viewModel: FileManagerViewModel,
+    incomingShare: IncomingSharePayload?,
+    onConsumeIncomingShare: () -> Unit
+) {
     var hasAllFilesAccess by remember {
         mutableStateOf(Environment.isExternalStorageManager())
     }
+    var isSavingShare by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val opProgress by viewModel.opProgress.collectAsStateWithLifecycle()
     val conflictPrompt by viewModel.conflictPrompt.collectAsStateWithLifecycle()
@@ -181,6 +264,12 @@ private fun FolioAppRoot(viewModel: FileManagerViewModel) {
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
         if (hasAllFilesAccess) {
             viewModel.startDownloadObserver()
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (hasAllFilesAccess) {
+            viewModel.refreshRecentDownloadsNow()
         }
     }
 
@@ -460,6 +549,28 @@ private fun FolioAppRoot(viewModel: FileManagerViewModel) {
             ConflictDialog(
                 prompt = prompt,
                 onResolve = viewModel::respondToConflict
+            )
+        }
+
+        // Incoming Share Sheet modal
+        if (hasAllFilesAccess && incomingShare != null) {
+            SaveSharedFilesSheet(
+                payload = incomingShare,
+                isSaving = isSavingShare,
+                onDismiss = {
+                    if (!isSavingShare) onConsumeIncomingShare()
+                },
+                onSave = { destinationDir, customName ->
+                    isSavingShare = true
+                    viewModel.saveIncomingShare(
+                        payload = incomingShare,
+                        destinationDirPath = destinationDir,
+                        customFileName = customName
+                    ) { _ ->
+                        isSavingShare = false
+                        onConsumeIncomingShare()
+                    }
+                }
             )
         }
     }

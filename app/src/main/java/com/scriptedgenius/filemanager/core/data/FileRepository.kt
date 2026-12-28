@@ -14,6 +14,7 @@ import com.scriptedgenius.filemanager.core.model.SortOption
 import com.scriptedgenius.filemanager.core.model.SortOrder
 import com.scriptedgenius.filemanager.core.model.StorageConstants
 import com.scriptedgenius.filemanager.core.model.StorageOverview
+import com.scriptedgenius.filemanager.core.model.buildFileItemComparator
 import com.scriptedgenius.filemanager.core.shizuku.ShizukuManager
 import com.scriptedgenius.filemanager.core.shizuku.ShizukuStatus
 import com.scriptedgenius.filemanager.core.util.Formatters
@@ -71,6 +72,7 @@ interface FileRepository {
         query: String,
         activeFilters: Set<SmartFilter>,
         sortOption: SearchSortOption,
+        sortOrder: SortOrder,
         showHidden: Boolean
     ): Flow<List<FileItem>>
 }
@@ -440,6 +442,7 @@ class LocalFileRepository(
         query: String,
         activeFilters: Set<SmartFilter>,
         sortOption: SearchSortOption,
+        sortOrder: SortOrder,
         showHidden: Boolean
     ): Flow<List<FileItem>> {
         val ftsQuery = Formatters.buildFtsPrefixQuery(query)
@@ -491,7 +494,7 @@ class LocalFileRepository(
 
             when (sortOption) {
                 SearchSortOption.RELEVANCE -> {
-                    if (loweredQuery.isBlank()) {
+                    val ranked = if (loweredQuery.isBlank()) {
                         items.sortedByDescending { it.lastModifiedMs }
                     } else {
                         items.sortedWith(
@@ -507,22 +510,16 @@ class LocalFileRepository(
                                 .thenByDescending { it.lastModifiedMs }
                         )
                     }
+                    if (sortOrder == SortOrder.ASC) ranked.reversed() else ranked
                 }
-                SearchSortOption.NEWEST -> items.sortedByDescending { it.lastModifiedMs }
-                SearchSortOption.LARGEST -> items.sortedByDescending { it.sizeBytes }
-                SearchSortOption.NAME -> items.sortedBy { it.name.lowercase() }
+                SearchSortOption.DATE -> items.sortedWith(buildFileItemComparator(SortOption.DATE, sortOrder))
+                SearchSortOption.SIZE -> items.sortedWith(buildFileItemComparator(SortOption.SIZE, sortOrder))
+                SearchSortOption.TYPE -> items.sortedWith(buildFileItemComparator(SortOption.TYPE, sortOrder))
+                SearchSortOption.NAME -> items.sortedWith(buildFileItemComparator(SortOption.NAME, sortOrder))
             }
         }.flowOn(Dispatchers.IO)
     }
 
-    private fun buildComparator(sortOption: SortOption, sortOrder: SortOrder): Comparator<FileItem> {
-        val base = when (sortOption) {
-            SortOption.NAME -> compareBy<FileItem> { it.name.lowercase() }
-            SortOption.DATE -> compareBy<FileItem> { it.lastModifiedMs }
-            SortOption.SIZE -> compareBy<FileItem> { it.sizeBytes }
-            SortOption.TYPE -> compareBy<FileItem> { it.extension.lowercase() }.thenBy { it.name.lowercase() }
-        }
-        val ordered = if (sortOrder == SortOrder.ASC) base else base.reversed()
-        return compareByDescending<FileItem> { it.isDirectory }.then(ordered)
-    }
+    private fun buildComparator(sortOption: SortOption, sortOrder: SortOrder): Comparator<FileItem> =
+        buildFileItemComparator(sortOption, sortOrder)
 }

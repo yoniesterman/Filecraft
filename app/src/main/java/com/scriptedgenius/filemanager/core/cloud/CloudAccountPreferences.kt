@@ -182,6 +182,7 @@ class CloudAccountPreferences(private val context: Context) {
                     .put("expiresAtMs", acct.expiresAtMs)
                     .put("addedAtMs", acct.addedAtMs)
                     .put("needsReauth", acct.needsReauth)
+                    .put("authMode", acct.authMode.name)
             )
         }
         return arr.toString()
@@ -200,6 +201,13 @@ class CloudAccountPreferences(private val context: Context) {
                     val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
                     val accessToken = TokenCipher.decrypt(obj.optString("accessTokenEnc"))
                     val refreshToken = TokenCipher.decrypt(obj.optString("refreshTokenEnc"))
+                    val authMode = runCatching {
+                        CloudAuthMode.valueOf(obj.optString("authMode", CloudAuthMode.OAUTH_PKCE.name))
+                    }.getOrDefault(CloudAuthMode.OAUTH_PKCE)
+                    val missingTokens = when (authMode) {
+                        CloudAuthMode.DEVICE_ACCOUNT -> obj.optString("email").isBlank() && accessToken.isBlank()
+                        CloudAuthMode.OAUTH_PKCE -> accessToken.isBlank() && refreshToken.isBlank()
+                    }
                     add(
                         CloudAccount(
                             id = id,
@@ -211,8 +219,8 @@ class CloudAccountPreferences(private val context: Context) {
                             refreshToken = refreshToken,
                             expiresAtMs = obj.optLong("expiresAtMs", 0L),
                             addedAtMs = obj.optLong("addedAtMs", System.currentTimeMillis()),
-                            needsReauth = obj.optBoolean("needsReauth", false) ||
-                                (accessToken.isBlank() && refreshToken.isBlank())
+                            needsReauth = obj.optBoolean("needsReauth", false) || missingTokens,
+                            authMode = authMode
                         )
                     )
                 }

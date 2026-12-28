@@ -1,7 +1,9 @@
 package com.scriptedgenius.filemanager.ui.screens.home
 
+import android.accounts.AccountManager
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -103,7 +105,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import androidx.compose.material.icons.rounded.Key
 import com.scriptedgenius.filemanager.core.cloud.CloudAccount
+import com.scriptedgenius.filemanager.core.cloud.CloudAuthMode
 import com.scriptedgenius.filemanager.core.cloud.CloudProvider
+import com.scriptedgenius.filemanager.core.cloud.DeviceGoogleAuthStep
 import com.scriptedgenius.filemanager.core.model.CategoryStat
 import com.scriptedgenius.filemanager.core.model.ExternalDriveEntry
 import com.scriptedgenius.filemanager.core.model.ExternalDriveProvider
@@ -199,6 +203,43 @@ fun HomeScreen(
     var removingCloudAccount by remember { mutableStateOf<CloudAccount?>(null) }
     var showAuthSetupSheet by remember { mutableStateOf(false) }
     var authSetupFocusProvider by remember { mutableStateOf<CloudProvider?>(null) }
+    var pendingDeviceLabel by remember { mutableStateOf("") }
+    var pendingDeviceStep by remember { mutableStateOf<DeviceGoogleAuthStep.NeedsResolution?>(null) }
+
+    val deviceGoogleResolutionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val step = pendingDeviceStep
+        pendingDeviceStep = null
+        if (step != null) {
+            viewModel.handleDeviceGoogleResolution(
+                data = result.data,
+                accountEmail = step.accountEmail,
+                customLabel = step.customLabel,
+                reconnectAccountId = step.reconnectAccountId
+            )
+        }
+    }
+
+    val googleAccountPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val email = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME).orEmpty()
+        val label = pendingDeviceLabel
+        pendingDeviceLabel = ""
+        if (email.isNotBlank()) {
+            viewModel.authorizeDeviceGoogleAccount(
+                accountEmail = email,
+                customLabel = label,
+                onNeedsResolution = { step ->
+                    pendingDeviceStep = step
+                    deviceGoogleResolutionLauncher.launch(
+                        IntentSenderRequest.Builder(step.pendingIntent.intentSender).build()
+                    )
+                }
+            )
+        }
+    }
 
     val openDriveTreeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -342,11 +383,25 @@ fun HomeScreen(
                         onOpenCloudAccount = { account -> onOpenCloudDrive(account.id) },
                         onEditCloudAccount = { account -> renamingCloudAccount = account },
                         onReconnectCloudAccount = { account ->
-                            viewModel.startCloudSignIn(
-                                provider = account.provider,
-                                customLabel = account.label,
-                                reconnectAccountId = account.id
-                            )
+                            if (account.authMode == CloudAuthMode.DEVICE_ACCOUNT) {
+                                viewModel.authorizeDeviceGoogleAccount(
+                                    accountEmail = account.email,
+                                    customLabel = account.label,
+                                    reconnectAccountId = account.id,
+                                    onNeedsResolution = { step ->
+                                        pendingDeviceStep = step
+                                        deviceGoogleResolutionLauncher.launch(
+                                            IntentSenderRequest.Builder(step.pendingIntent.intentSender).build()
+                                        )
+                                    }
+                                )
+                            } else {
+                                viewModel.startCloudSignIn(
+                                    provider = account.provider,
+                                    customLabel = account.label,
+                                    reconnectAccountId = account.id
+                                )
+                            }
                         },
                         onRemoveCloudAccount = { account -> removingCloudAccount = account },
                         onOpenDrive = { drive -> onOpenExternalDrive(drive.id) },
@@ -683,6 +738,11 @@ fun HomeScreen(
             selectedProvider = selectedDriveProvider,
             onSelectProvider = { selectedDriveProvider = it },
             isCloudConfigured = isProviderConfiguredReactive,
+            onUseDeviceGoogleAccount = { label ->
+                showAddDriveSheet = false
+                pendingDeviceLabel = label
+                googleAccountPickerLauncher.launch(viewModel.createGoogleAccountPickerIntent())
+            },
             onCloudSignIn = { provider, label ->
                 showAddDriveSheet = false
                 viewModel.startCloudSignIn(provider, customLabel = label)

@@ -25,6 +25,7 @@ class FileIndexer(
     val state: StateFlow<IndexState> = _state.asStateFlow()
 
     private val mutex = Mutex()
+    private val priorityMutex = Mutex()
     private var activeJob: Job? = null
 
     init {
@@ -114,7 +115,7 @@ class FileIndexer(
                                     lastModified = lastMod,
                                     isDirectory = isDir,
                                     mimeType = mime,
-                                    isInDownloads = path.startsWith(downloadsPath, ignoreCase = true)
+                                    isInDownloads = StorageConstants.isInDownloadsPath(path, downloadsPath)
                                 )
                             )
                         }
@@ -188,11 +189,13 @@ class FileIndexer(
                         lastModified = f.lastModified(),
                         isDirectory = isDir,
                         mimeType = if (isDir) "resource/folder" else MimeHelper.detectMimeType(name, ext),
-                        isInDownloads = f.absolutePath.startsWith(downloadsPath, ignoreCase = true)
+                        isInDownloads = StorageConstants.isInDownloadsPath(f.absolutePath, downloadsPath)
                     )
                 )
                 if (isDir) {
-                    f.listFiles()?.forEach { stack.addLast(it) }
+                    f.listFiles()?.forEach { child ->
+                        if (!isTransientPartialFile(child.name)) stack.addLast(child)
+                    }
                 }
                 if (entities.size >= 300) {
                     dao.upsertAll(entities)
@@ -200,6 +203,97 @@ class FileIndexer(
                 }
             }
             if (entities.isNotEmpty()) dao.upsertAll(entities)
+        }
+    }
+
+    /**
+     * Fast incremental diff scoped strictly to Download/, Documents/, and Pictures/ (plus subdirs).
+     * Runs on app resume / foreground so newly downloaded files appear immediately without waiting
+     * for a full storage walk.
+     */
+    suspend fun scanPriorityFolders() {
+        if (!Environment.isExternalStorageManager()) return
+        if (!priorityMutex.tryLock()) return
+        try {
+            val rootPath = StorageConstants.INTERNAL_ROOT
+            val downloadsPath = StorageConstants.DOWNLOADS_DIR
+            val priorityRoots = listOf(
+                downloadsPath,
+                StorageConstants.DOCUMENTS_DIR,
+                StorageConstants.PICTURES_DIR
+            ).map { File(it) }.filter { it.exists() && it.isDirectory && it.canRead() }
+
+            if (priorityRoots.isEmpty()) return
+
+            val existingSnapshot = dao.getAllSnapshotMeta()
+            val priorityExisting = HashMap<String, IndexMetaTuple>()
+            for (meta in existingSnapshot) {
+                val inPriority = priorityRoots.any { p ->
+                    val rootP = p.absolutePath.trimEnd('/')
+                    meta.path.equals(rootP, ignoreCase = true) ||
+                        meta.path.startsWith("$rootP/", ignoreCase = true)
+                }
+                if (inPriority) priorityExisting[meta.path] = meta
+            }
+
+            val seenPaths = HashSet<String>(priorityExisting.size + 64)
+            val toUpsert = ArrayList<FileIndexEntity>(128)
+            val queue = ArrayDeque<File>()
+            priorityRoots.forEach { queue.addLast(it) }
+
+            var visited = 0
+            while (queue.isNotEmpty() && visited < 4000) {
+                val dir = queue.removeFirst()
+                val children = try {
+                    dir.listFiles()
+                } catch (_: SecurityException) {
+                    null
+                } ?: continue
+
+                for (child in children) {
+                    val name = child.name
+                    if (isTransientPartialFile(name)) continue
+                    val path = child.absolutePath
+                    if (!seenPaths.add(path)) continue
+
+                    val isDir = child.isDirectory
+                    val lastMod = runCatching { child.lastModified() }.getOrDefault(0L)
+                    val size = if (isDir) 0L else runCatching { child.length() }.getOrDefault(0L)
+                    val existing = priorityExisting[path]
+
+                    if (existing == null || existing.lastModified != lastMod || existing.sizeBytes != size) {
+                        val ext = if (isDir) "" else name.substringAfterLast('.', "").lowercase()
+                        val mime = if (isDir) "resource/folder" else MimeHelper.detectMimeType(name, ext)
+                        toUpsert.add(
+                            FileIndexEntity(
+                                path = path,
+                                name = name,
+                                parentPath = child.parent ?: rootPath,
+                                extension = ext,
+                                sizeBytes = size,
+                                lastModified = lastMod,
+                                isDirectory = isDir,
+                                mimeType = mime,
+                                isInDownloads = StorageConstants.isInDownloadsPath(path, downloadsPath)
+                            )
+                        )
+                    }
+
+                    if (isDir && name.lowercase() !in SKIPPED_DIRS) {
+                        queue.addLast(child)
+                    }
+                    visited++
+                }
+            }
+
+            val toDelete = priorityExisting.keys.filter { path ->
+                path !in seenPaths && !runCatching { File(path).exists() }.getOrDefault(false)
+            }
+            if (toUpsert.isNotEmpty() || toDelete.isNotEmpty()) {
+                dao.applyIncrementalDiff(toUpsert, toDelete)
+            }
+        } finally {
+            priorityMutex.unlock()
         }
     }
 
@@ -216,5 +310,11 @@ class FileIndexer(
 
     companion object {
         private val SKIPPED_DIRS = setOf(".thumbnails", ".trash", ".trashed")
+        private val PARTIAL_SUFFIXES = listOf(".tmp", ".crdownload", ".part", ".download")
+
+        fun isTransientPartialFile(name: String): Boolean {
+            val lower = name.lowercase()
+            return lower.startsWith(".pending-") || PARTIAL_SUFFIXES.any { lower.endsWith(it) }
+        }
     }
 }

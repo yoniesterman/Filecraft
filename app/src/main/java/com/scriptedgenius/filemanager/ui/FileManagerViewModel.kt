@@ -8,10 +8,12 @@ import androidx.lifecycle.viewModelScope
 import com.scriptedgenius.filemanager.AppContainer
 import com.scriptedgenius.filemanager.core.background.IndexWorker
 import com.scriptedgenius.filemanager.core.cloud.CloudAccount
+import com.scriptedgenius.filemanager.core.cloud.CloudAuthMode
 import com.scriptedgenius.filemanager.core.cloud.CloudAuthResult
 import com.scriptedgenius.filemanager.core.cloud.CloudFileItem
 import com.scriptedgenius.filemanager.core.cloud.CloudListResult
 import com.scriptedgenius.filemanager.core.cloud.CloudProvider
+import com.scriptedgenius.filemanager.core.cloud.DeviceGoogleAuthStep
 import com.scriptedgenius.filemanager.core.data.ConflictChoice
 import com.scriptedgenius.filemanager.core.data.ConflictPromptState
 import com.scriptedgenius.filemanager.core.data.DirectoryLoadResult
@@ -28,6 +30,8 @@ import com.scriptedgenius.filemanager.core.model.FileItem
 import com.scriptedgenius.filemanager.core.model.FileOpEvent
 import com.scriptedgenius.filemanager.core.model.FileOpProgress
 import com.scriptedgenius.filemanager.core.model.IndexState
+import com.scriptedgenius.filemanager.core.model.IncomingShareItem
+import com.scriptedgenius.filemanager.core.model.IncomingSharePayload
 import com.scriptedgenius.filemanager.core.model.RecommendationKind
 import com.scriptedgenius.filemanager.core.model.RecommendationStat
 import com.scriptedgenius.filemanager.core.model.ResolvedAppInfo
@@ -74,6 +78,7 @@ data class SmartSearchUiState(
     val query: String = "",
     val activeFilters: Set<SmartFilter> = emptySet(),
     val sortOption: SearchSortOption = SearchSortOption.RELEVANCE,
+    val sortOrder: SortOrder = SortOrder.DESC,
     val results: List<FileItem> = emptyList(),
     val isLoading: Boolean = false
 )
@@ -95,6 +100,7 @@ class FileManagerViewModel(
     private val externalDrivePrefs = container.externalDrivePrefs
     private val safRepo = container.safDriveRepository
     private val cloudAccountPrefs = container.cloudAccountPrefs
+    private val deviceGoogleAuthManager = container.deviceGoogleAuthManager
     private val cloudOAuthManager = container.cloudOAuthManager
     private val cloudDriveClient = container.cloudDriveClient
     private val trashDao = container.database.trashDao()
@@ -174,26 +180,31 @@ class FileManagerViewModel(
     private val _searchQuery = MutableStateFlow("")
     private val _searchFilters = MutableStateFlow<Set<SmartFilter>>(emptySet())
     private val _searchSort = MutableStateFlow(SearchSortOption.RELEVANCE)
+    private val _searchSortOrder = MutableStateFlow(SortOrder.DESC)
+
+    private val searchSortPair = combine(_searchSort, _searchSortOrder) { opt, order -> opt to order }
 
     val smartSearchState: StateFlow<SmartSearchUiState> = combine(
         _searchQuery,
         _searchQuery.debounce(120),
         _searchFilters,
-        _searchSort,
+        searchSortPair,
         userPrefs.map { it.showHiddenFiles }.distinctUntilChanged()
-    ) { rawQuery, debouncedQuery, filters, sort, showHidden ->
-        SearchParams(rawQuery, debouncedQuery, filters, sort, showHidden)
+    ) { rawQuery, debouncedQuery, filters, sortPair, showHidden ->
+        SearchParams(rawQuery, debouncedQuery, filters, sortPair.first, sortPair.second, showHidden)
     }.flatMapLatest { params ->
         repository.observeSmartSearch(
             query = params.debouncedQuery,
             activeFilters = params.filters,
             sortOption = params.sort,
+            sortOrder = params.sortOrder,
             showHidden = params.showHidden
         ).map { results ->
             SmartSearchUiState(
                 query = params.rawQuery,
                 activeFilters = params.filters,
                 sortOption = params.sort,
+                sortOrder = params.sortOrder,
                 results = results,
                 isLoading = false
             )
@@ -205,6 +216,7 @@ class FileManagerViewModel(
         val debouncedQuery: String,
         val filters: Set<SmartFilter>,
         val sort: SearchSortOption,
+        val sortOrder: SortOrder,
         val showHidden: Boolean
     )
 
@@ -248,6 +260,10 @@ class FileManagerViewModel(
         downloadObserver.startWatching()
     }
 
+    fun refreshRecentDownloadsNow() {
+        downloadObserver.refreshPriorityDirs()
+    }
+
     fun stopDownloadObserver() {
         downloadObserver.stopWatching()
     }
@@ -286,7 +302,19 @@ class FileManagerViewModel(
     }
 
     fun updateSearchSort(sort: SearchSortOption) {
-        _searchSort.value = sort
+        if (_searchSort.value == sort) {
+            _searchSortOrder.value = if (_searchSortOrder.value == SortOrder.ASC) SortOrder.DESC else SortOrder.ASC
+        } else {
+            _searchSort.value = sort
+            _searchSortOrder.value = when (sort) {
+                SearchSortOption.NAME, SearchSortOption.TYPE -> SortOrder.ASC
+                SearchSortOption.RELEVANCE, SearchSortOption.DATE, SearchSortOption.SIZE -> SortOrder.DESC
+            }
+        }
+    }
+
+    fun toggleSearchSortOrder() {
+        _searchSortOrder.value = if (_searchSortOrder.value == SortOrder.ASC) SortOrder.DESC else SortOrder.ASC
     }
 
     fun clearSearch() {
@@ -769,7 +797,7 @@ class FileManagerViewModel(
     suspend fun copyExternalDocToDownloads(doc: SafDocumentItem) {
         val result = safRepo.copyToLocalDownloads(doc.uri, doc.name)
         result.onSuccess { file ->
-            indexer.scheduleIncrementalScan(force = false)
+            withContext(Dispatchers.IO) { indexer.notifyPathCreatedOrUpdated(file.absolutePath) }
             emitToast("Saved to Download/${file.name}")
         }.onFailure { err ->
             emitToast(err.message ?: "Could not save copy to Downloads.")
@@ -826,7 +854,8 @@ class FileManagerViewModel(
         viewModelScope.launch {
             safRepo.copyPickedUrisToDownloads(uris)
                 .onSuccess { count ->
-                    indexer.scheduleIncrementalScan(force = false)
+                    withContext(Dispatchers.IO) { indexer.scanPriorityFolders() }
+                    refreshStorageOverview()
                     emitToast(
                         if (count == 1) "Saved 1 file to Download/"
                         else "Saved $count files to Download/"
@@ -835,6 +864,107 @@ class FileManagerViewModel(
                 .onFailure { err ->
                     emitToast(err.message ?: "Could not import selected file(s).")
                 }
+        }
+    }
+
+    suspend fun buildIncomingSharePayload(
+        uris: List<Uri>,
+        sharedText: String?,
+        sharedSubject: String?,
+        fallbackMimeType: String
+    ): IncomingSharePayload = withContext(Dispatchers.IO) {
+        val items = uris.map { uri ->
+            val name = safRepo.resolveDisplayName(uri)
+            val size = safRepo.resolveSizeBytes(uri)
+            IncomingShareItem(
+                uri = uri,
+                displayName = name,
+                mimeType = fallbackMimeType,
+                sizeBytes = size
+            )
+        }
+        IncomingSharePayload(
+            items = items,
+            sharedText = sharedText,
+            sharedSubject = sharedSubject
+        )
+    }
+
+    fun saveIncomingShare(
+        payload: IncomingSharePayload,
+        destinationDirPath: String,
+        customFileName: String?,
+        onFinished: (Boolean) -> Unit
+    ) {
+        viewModelScope.launch {
+            safRepo.saveSharedPayload(payload, destinationDirPath, customFileName)
+                .onSuccess { savedFiles ->
+                    withContext(Dispatchers.IO) {
+                        savedFiles.forEach { file ->
+                            indexer.notifyPathCreatedOrUpdated(file.absolutePath)
+                        }
+                    }
+                    refreshStorageOverview()
+                    val folderLabel = File(destinationDirPath).name.ifBlank { "Download" }
+                    val message = if (savedFiles.size == 1) {
+                        "Saved \"${savedFiles.first().name}\" to $folderLabel/"
+                    } else {
+                        "Saved ${savedFiles.size} files to $folderLabel/"
+                    }
+                    emitToast(message)
+                    onFinished(true)
+                }
+                .onFailure { err ->
+                    emitToast(err.message ?: "Could not save shared file(s).")
+                    onFinished(false)
+                }
+        }
+    }
+
+    fun createGoogleAccountPickerIntent(selectedEmail: String? = null) =
+        deviceGoogleAuthManager.createGoogleAccountPickerIntent(selectedEmail)
+
+    fun authorizeDeviceGoogleAccount(
+        accountEmail: String,
+        customLabel: String = "",
+        reconnectAccountId: String? = null,
+        onNeedsResolution: (DeviceGoogleAuthStep.NeedsResolution) -> Unit,
+        onReady: (CloudAccount) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            when (val step = deviceGoogleAuthManager.authorizeAccount(accountEmail, customLabel, reconnectAccountId)) {
+                is DeviceGoogleAuthStep.Ready -> {
+                    val verb = if (step.isReconnect) "Reconnected" else "Connected"
+                    emitToast("$verb ${step.account.label}")
+                    onReady(step.account)
+                }
+                is DeviceGoogleAuthStep.NeedsResolution -> onNeedsResolution(step)
+                is DeviceGoogleAuthStep.Failure -> emitToast(step.message)
+            }
+        }
+    }
+
+    fun handleDeviceGoogleResolution(
+        data: android.content.Intent?,
+        accountEmail: String,
+        customLabel: String,
+        reconnectAccountId: String?,
+        onSuccess: (CloudAccount) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            when (val result = deviceGoogleAuthManager.handleResolutionResult(
+                data = data,
+                accountEmail = accountEmail,
+                customLabel = customLabel,
+                reconnectAccountId = reconnectAccountId
+            )) {
+                is CloudAuthResult.Success -> {
+                    val verb = if (result.isReconnect) "Reconnected" else "Connected"
+                    emitToast("$verb ${result.account.label}")
+                    onSuccess(result.account)
+                }
+                is CloudAuthResult.Error -> emitToast(result.message)
+            }
         }
     }
 
@@ -922,7 +1052,8 @@ class FileManagerViewModel(
     suspend fun downloadCloudItem(account: CloudAccount, item: CloudFileItem): Boolean {
         val result = cloudDriveClient.downloadToDownloads(account, item)
         result.onSuccess { file ->
-            indexer.scheduleIncrementalScan(force = false)
+            withContext(Dispatchers.IO) { indexer.notifyPathCreatedOrUpdated(file.absolutePath) }
+            refreshStorageOverview()
             emitToast("Saved to Download/${file.name}")
         }.onFailure { err ->
             emitToast(err.message ?: "Could not download file.")

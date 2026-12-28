@@ -16,8 +16,8 @@ android {
     applicationId = "com.scriptedgenius.filemanager"
     minSdk = 26
     targetSdk = 37
-    versionCode = 15
-    versionName = "4.7.0"
+    versionCode = 18
+    versionName = "4.9.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -121,6 +121,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.shizuku.api)
   implementation(libs.shizuku.provider)
+  implementation(libs.play.services.auth)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   // implementation(libs.okhttp)

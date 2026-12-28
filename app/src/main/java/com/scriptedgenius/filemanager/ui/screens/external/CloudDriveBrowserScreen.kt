@@ -3,6 +3,9 @@ package com.scriptedgenius.filemanager.ui.screens.external
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -51,6 +54,7 @@ import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -87,11 +91,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.scriptedgenius.filemanager.core.cloud.CloudAuthMode
 import com.scriptedgenius.filemanager.core.cloud.CloudFileItem
 import com.scriptedgenius.filemanager.core.cloud.CloudFolderCrumb
 import com.scriptedgenius.filemanager.core.cloud.CloudListResult
+import com.scriptedgenius.filemanager.core.cloud.DeviceGoogleAuthStep
+import com.scriptedgenius.filemanager.core.model.SortOption
+import com.scriptedgenius.filemanager.core.model.SortOrder
 import com.scriptedgenius.filemanager.core.util.Formatters
 import com.scriptedgenius.filemanager.ui.FileManagerViewModel
+import com.scriptedgenius.filemanager.ui.components.SortOptionsSheet
 import com.scriptedgenius.filemanager.ui.components.TextInputDialog
 import com.scriptedgenius.filemanager.ui.components.providerIcon
 import kotlinx.coroutines.launch
@@ -122,6 +131,26 @@ fun CloudDriveBrowserScreen(
     var deleteTarget by remember { mutableStateOf<CloudFileItem?>(null) }
     var detailsTarget by remember { mutableStateOf<CloudFileItem?>(null) }
     var showSignOutDialog by remember { mutableStateOf(false) }
+    var sortOption by remember { mutableStateOf(SortOption.NAME) }
+    var sortOrder by remember { mutableStateOf(SortOrder.ASC) }
+    var showSortSheet by remember { mutableStateOf(false) }
+    var pendingDeviceStep by remember { mutableStateOf<DeviceGoogleAuthStep.NeedsResolution?>(null) }
+
+    val deviceResolutionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val step = pendingDeviceStep
+        pendingDeviceStep = null
+        if (step != null) {
+            viewModel.handleDeviceGoogleResolution(
+                data = result.data,
+                accountEmail = step.accountEmail,
+                customLabel = step.customLabel,
+                reconnectAccountId = step.reconnectAccountId,
+                onSuccess = { refreshTick++ }
+            )
+        }
+    }
 
     LaunchedEffect(account?.id) {
         if (account != null && crumbs.isEmpty()) {
@@ -148,9 +177,19 @@ fun CloudDriveBrowserScreen(
         }
     }
 
-    val filteredItems = remember(items, searchQuery) {
+    val filteredItems = remember(items, searchQuery, sortOption, sortOrder) {
         val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) items else items.filter { it.name.lowercase().contains(q) }
+        val matched = if (q.isEmpty()) items else items.filter { it.name.lowercase().contains(q) }
+        val base = when (sortOption) {
+            SortOption.NAME -> compareBy<CloudFileItem> { it.name.lowercase() }
+            SortOption.DATE -> compareBy<CloudFileItem> { it.lastModifiedMs }.thenBy { it.name.lowercase() }
+            SortOption.SIZE -> compareBy<CloudFileItem> { it.sizeBytes }.thenBy { it.name.lowercase() }
+            SortOption.TYPE -> compareBy<CloudFileItem> {
+                if (it.isDirectory) "" else it.name.substringAfterLast('.', "").lowercase()
+            }.thenBy { it.name.lowercase() }
+        }
+        val ordered = if (sortOrder == SortOrder.ASC) base else base.reversed()
+        matched.sortedWith(compareByDescending<CloudFileItem> { it.isDirectory }.then(ordered))
     }
 
     BackHandler(enabled = true) {
@@ -235,6 +274,15 @@ fun CloudDriveBrowserScreen(
                         Icon(
                             imageVector = if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
                             contentDescription = "Filter items"
+                        )
+                    }
+                    IconButton(
+                        onClick = { showSortSheet = true },
+                        modifier = Modifier.testTag("cloud_drive_sort_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Sort,
+                            contentDescription = "Sort cloud files"
                         )
                     }
                     IconButton(
@@ -354,11 +402,26 @@ fun CloudDriveBrowserScreen(
                         message = (errorState as CloudListResult.AuthExpired).message,
                         actionLabel = "Reconnect ${account.provider.displayName}",
                         onAction = {
-                            viewModel.startCloudSignIn(
-                                provider = account.provider,
-                                customLabel = account.label,
-                                reconnectAccountId = account.id
-                            )
+                            if (account.authMode == CloudAuthMode.DEVICE_ACCOUNT) {
+                                viewModel.authorizeDeviceGoogleAccount(
+                                    accountEmail = account.email,
+                                    customLabel = account.label,
+                                    reconnectAccountId = account.id,
+                                    onNeedsResolution = { step ->
+                                        pendingDeviceStep = step
+                                        deviceResolutionLauncher.launch(
+                                            IntentSenderRequest.Builder(step.pendingIntent.intentSender).build()
+                                        )
+                                    },
+                                    onReady = { refreshTick++ }
+                                )
+                            } else {
+                                viewModel.startCloudSignIn(
+                                    provider = account.provider,
+                                    customLabel = account.label,
+                                    reconnectAccountId = account.id
+                                )
+                            }
                         }
                     )
                 }
@@ -585,6 +648,18 @@ fun CloudDriveBrowserScreen(
             dismissButton = {
                 TextButton(onClick = { showSignOutDialog = false }) { Text("Cancel") }
             }
+        )
+    }
+
+    if (showSortSheet) {
+        SortOptionsSheet(
+            currentOption = sortOption,
+            currentOrder = sortOrder,
+            onSelect = { opt, ord ->
+                sortOption = opt
+                sortOrder = ord
+            },
+            onDismiss = { showSortSheet = false }
         )
     }
 }

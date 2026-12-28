@@ -26,7 +26,7 @@ class CloudDriveClient(
         folderId: String,
         showHidden: Boolean
     ): CloudListResult = withContext(Dispatchers.IO) {
-        if (!oauthManager.isProviderConfigured(account.provider)) {
+        if (account.authMode != CloudAuthMode.DEVICE_ACCOUNT && !oauthManager.isProviderConfigured(account.provider)) {
             return@withContext CloudListResult.NotConfigured(oauthManager.missingConfigMessage(account.provider))
         }
         val effectiveFolder = folderId.ifEmpty { account.provider.rootFolderId }

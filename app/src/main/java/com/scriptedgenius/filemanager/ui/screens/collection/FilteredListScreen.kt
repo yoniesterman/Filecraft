@@ -31,22 +31,30 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.ViewList
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Sort
+import androidx.compose.foundation.clickable
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,8 +63,11 @@ import com.scriptedgenius.filemanager.core.model.FileCategory
 import com.scriptedgenius.filemanager.core.model.FileItem
 import com.scriptedgenius.filemanager.core.model.RecommendationKind
 import com.scriptedgenius.filemanager.core.model.SmartFilter
+import com.scriptedgenius.filemanager.core.model.SortOption
+import com.scriptedgenius.filemanager.core.model.SortOrder
 import com.scriptedgenius.filemanager.core.model.StorageConstants
 import com.scriptedgenius.filemanager.core.model.ViewMode
+import com.scriptedgenius.filemanager.core.model.sortFileItems
 import com.scriptedgenius.filemanager.core.util.Formatters
 import com.scriptedgenius.filemanager.ui.FileManagerViewModel
 import com.scriptedgenius.filemanager.ui.components.BatchRenameDialog
@@ -66,6 +77,7 @@ import com.scriptedgenius.filemanager.ui.components.FileDetailsDialog
 import com.scriptedgenius.filemanager.ui.components.FileGridCard
 import com.scriptedgenius.filemanager.ui.components.FileListRow
 import com.scriptedgenius.filemanager.ui.components.MultiSelectBottomBar
+import com.scriptedgenius.filemanager.ui.components.SortOptionsSheet
 import com.scriptedgenius.filemanager.ui.components.StorageBreakdownCard
 import com.scriptedgenius.filemanager.ui.components.TextInputDialog
 
@@ -116,8 +128,36 @@ fun FilteredListScreen(
         }
     }
 
-    val items by flow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val rawItems by flow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val defaultSort = remember(collectionType, collectionKey) {
+        when {
+            collectionType == "recommendation" && collectionKey == RecommendationKind.LARGE_FILES.name ->
+                SortOption.SIZE to SortOrder.DESC
+            collectionType == "recommendation" && collectionKey == RecommendationKind.OLD_DOWNLOADS.name ->
+                SortOption.DATE to SortOrder.ASC
+            else -> SortOption.DATE to SortOrder.DESC
+        }
+    }
+    var sortOption by remember(collectionType, collectionKey) { mutableStateOf(defaultSort.first) }
+    var sortOrder by remember(collectionType, collectionKey) { mutableStateOf(defaultSort.second) }
+    var showSortSheet by remember { mutableStateOf(false) }
+
+    val items = remember(rawItems, sortOption, sortOrder) {
+        sortFileItems(rawItems, sortOption, sortOrder)
+    }
     val totalBytes = remember(items) { items.sumOf { it.sizeBytes } }
+
+    LaunchedEffect(collectionType, collectionKey) {
+        val isRecentOrDownload = (collectionType == "category" && collectionKey == FileCategory.DOWNLOADS.name) ||
+            (collectionType == "filter" && collectionKey in setOf(
+                SmartFilter.JUST_DOWNLOADED.name,
+                SmartFilter.MOST_RECENT.name,
+                SmartFilter.THIS_WEEK.name
+            ))
+        if (isRecentOrDownload) {
+            viewModel.refreshRecentDownloadsNow()
+        }
+    }
 
     var selectedPaths by remember { mutableStateOf(setOf<String>()) }
     val selectionMode = selectedPaths.isNotEmpty()
@@ -197,6 +237,26 @@ fun FilteredListScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    if (showQuickFilterChips) {
+                        IconButton(
+                            onClick = { viewModel.refreshRecentDownloadsNow() },
+                            modifier = Modifier.testTag("filtered_refresh_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = "Refresh recent downloads"
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { showSortSheet = true },
+                        modifier = Modifier.testTag("filtered_sort_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Sort,
+                            contentDescription = "Sort files"
+                        )
+                    }
                     IconButton(onClick = viewModel::toggleViewMode) {
                         Icon(
                             imageVector = if (prefs.viewMode == ViewMode.LIST) Icons.Outlined.GridView else Icons.Outlined.ViewList,
@@ -226,6 +286,40 @@ fun FilteredListScreen(
                             onClick = { onSwitchSmartFilter(chipFilter) },
                             label = { Text(chipFilter.label) },
                             shape = RoundedCornerShape(12.dp)
+                        )
+                    }
+                }
+            }
+
+            // Active sort indicator row
+            if (!selectionMode && items.isNotEmpty()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.End,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showSortSheet = true }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .testTag("filtered_active_sort_chip")
+                    ) {
+                        Icon(
+                            imageVector = if (sortOrder == SortOrder.ASC) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,
+                            contentDescription = if (sortOrder == SortOrder.ASC) "Ascending" else "Descending",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Sorted by ${sortOption.label}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -542,5 +636,18 @@ fun FilteredListScreen(
 
     detailsItem?.let { item ->
         FileDetailsDialog(item = item, onDismiss = { detailsItem = null })
+    }
+
+    if (showSortSheet) {
+        SortOptionsSheet(
+            currentOption = sortOption,
+            currentOrder = sortOrder,
+            onSelect = { nextOption, nextOrder ->
+                sortOption = nextOption
+                sortOrder = nextOrder
+                viewModel.setSort(nextOption, nextOrder)
+            },
+            onDismiss = { showSortSheet = false }
+        )
     }
 }

@@ -356,6 +356,112 @@ class SafDriveRepository(private val context: Context) {
         else Result.failure(lastError ?: IllegalStateException("Could not import selected file(s)."))
     }
 
+    fun resolveSizeBytes(uri: Uri): Long = runCatching {
+        resolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else -1L
+        } ?: -1L
+    }.getOrDefault(-1L)
+
+    fun sanitizeShareFileName(raw: String, fallback: String): String {
+        val cleaned = raw
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .replace("..", "_")
+            .replace(Regex("[\\\\/\\u0000-\\u001F:*?\"<>|]"), "_")
+            .trim()
+            .trimStart('.')
+            .take(180)
+        return cleaned.ifBlank { fallback }
+    }
+
+    suspend fun saveSharedPayload(
+        payload: com.scriptedgenius.filemanager.core.model.IncomingSharePayload,
+        destinationDirPath: String,
+        customFileName: String? = null
+    ): Result<List<File>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val allowedRoots = listOf(
+                StorageConstants.DOWNLOADS_DIR,
+                StorageConstants.DOCUMENTS_DIR,
+                StorageConstants.PICTURES_DIR
+            )
+            val resolvedDestPath = File(destinationDirPath).canonicalPath
+            val safeRootMatch = allowedRoots.any { root ->
+                val canonicalRoot = File(root).canonicalPath
+                resolvedDestPath.equals(canonicalRoot, ignoreCase = true) ||
+                    resolvedDestPath.startsWith("$canonicalRoot/", ignoreCase = true)
+            }
+            val targetDir = if (safeRootMatch && !StorageConstants.isRestrictedPath(resolvedDestPath)) {
+                File(resolvedDestPath)
+            } else {
+                File(StorageConstants.DOWNLOADS_DIR)
+            }
+            if (!targetDir.exists()) targetDir.mkdirs()
+
+            val savedFiles = mutableListOf<File>()
+            if (payload.isTextOnly) {
+                val safeName = sanitizeShareFileName(
+                    customFileName ?: payload.suggestedTextFileName(),
+                    payload.suggestedTextFileName()
+                )
+                val target = resolveUniqueTarget(targetDir, safeName)
+                val tempFile = File(targetDir, "${target.name}.tmp")
+                try {
+                    FileOutputStream(tempFile).use { outs ->
+                        outs.write(payload.sharedText.orEmpty().toByteArray(Charsets.UTF_8))
+                        outs.fd.sync()
+                    }
+                    if (!tempFile.renameTo(target)) {
+                        tempFile.copyTo(target, overwrite = true)
+                        tempFile.delete()
+                    }
+                    savedFiles.add(target)
+                } catch (ex: Exception) {
+                    if (tempFile.exists()) tempFile.delete()
+                    throw ex
+                }
+            } else {
+                var lastError: Throwable? = null
+                payload.items.forEachIndexed { idx, item ->
+                    val desiredName = if (payload.items.size == 1 && !customFileName.isNullOrBlank()) {
+                        sanitizeShareFileName(customFileName, item.displayName)
+                    } else {
+                        sanitizeShareFileName(item.displayName, "shared_file_${idx + 1}")
+                    }
+                    val target = resolveUniqueTarget(targetDir, desiredName)
+                    val tempFile = File(targetDir, "${target.name}.tmp")
+                    try {
+                        val input = resolver.openInputStream(item.uri)
+                            ?: throw IllegalStateException("Unable to read \"${item.displayName}\".")
+                        input.use { ins ->
+                            FileOutputStream(tempFile).use { outs ->
+                                val buffer = ByteArray(64 * 1024)
+                                while (true) {
+                                    val read = ins.read(buffer)
+                                    if (read <= 0) break
+                                    outs.write(buffer, 0, read)
+                                }
+                                outs.fd.sync()
+                            }
+                        }
+                        if (!tempFile.renameTo(target)) {
+                            tempFile.copyTo(target, overwrite = true)
+                            tempFile.delete()
+                        }
+                        savedFiles.add(target)
+                    } catch (ex: Exception) {
+                        if (tempFile.exists()) tempFile.delete()
+                        lastError = ex
+                    }
+                }
+                if (savedFiles.isEmpty()) {
+                    throw (lastError ?: IllegalStateException("Could not save shared file(s)."))
+                }
+            }
+            savedFiles
+        }
+    }
+
     fun shareDocument(doc: SafDocumentItem): Result<Unit> = runCatching {
         val uri = Uri.parse(doc.uri)
         val send = Intent(Intent.ACTION_SEND).apply {

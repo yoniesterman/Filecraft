@@ -649,6 +649,7 @@ fun AddExternalDriveSheet(
     selectedProvider: ExternalDriveProvider,
     onSelectProvider: (ExternalDriveProvider) -> Unit,
     isCloudConfigured: (CloudProvider) -> Boolean,
+    onUseDeviceGoogleAccount: (String) -> Unit,
     onCloudSignIn: (CloudProvider, String) -> Unit,
     onOpenAuthSetup: (CloudProvider) -> Unit,
     onDismiss: () -> Unit,
@@ -678,10 +679,13 @@ fun AddExternalDriveSheet(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = if (cloudProvider != null) {
-                    "Sign in securely via your browser using OAuth 2.0 + PKCE to browse your full ${cloudProvider.displayName} root folder. Tokens are encrypted on-device with Android Keystore."
-                } else {
-                    "Mount USB drives, SD cards, or third-party NAS/WebDAV folders through Android's document picker."
+                text = when (cloudProvider) {
+                    CloudProvider.GOOGLE_DRIVE ->
+                        "Use a Google account already signed in on this phone—no browser redirect URI needed—or browse via Android's file picker."
+                    CloudProvider.DROPBOX, CloudProvider.ONEDRIVE ->
+                        "Android doesn't share tokens from installed ${cloudProvider.displayName} apps, so you can browse right away with Android's file picker or configure a custom OAuth App Key."
+                    null ->
+                        "Mount USB drives, SD cards, or third-party NAS/WebDAV folders through Android's document picker."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -759,7 +763,42 @@ fun AddExternalDriveSheet(
                         .testTag("cloud_account_label_input")
                 )
 
-                if (!configured) {
+                if (cloudProvider == CloudProvider.GOOGLE_DRIVE) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Button(
+                        onClick = { onUseDeviceGoogleAccount(customLabel) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("use_device_google_account_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Login,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Use Google account on phone")
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        TextButton(
+                            onClick = {
+                                if (configured) onCloudSignIn(cloudProvider, customLabel)
+                                else onOpenAuthSetup(cloudProvider)
+                            },
+                            modifier = Modifier.testTag("google_oauth_fallback_button")
+                        ) {
+                            Text(if (configured) "Use OAuth browser sign-in" else "Use custom Client ID")
+                        }
+                    }
+                } else if (!configured) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -780,7 +819,7 @@ fun AddExternalDriveSheet(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Choose either option below: paste your own ${cloudProvider.displayName} OAuth Client ID to browse the root folder directly, or skip setup and use Android's native file picker right now.",
+                                text = "Choose either option below: use Android's native file picker right now (accesses installed ${cloudProvider.displayName} app), or paste your own OAuth Client ID.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )

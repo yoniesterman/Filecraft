@@ -15,6 +15,16 @@ object StorageConstants {
     val DOCUMENTS_DIR: String
         get() = "$INTERNAL_ROOT/Documents"
 
+    val PICTURES_DIR: String
+        get() = "$INTERNAL_ROOT/Pictures"
+
+    fun isInDownloadsPath(path: String, downloadsRoot: String = DOWNLOADS_DIR): Boolean {
+        val normPath = path.trimEnd('/')
+        val normDl = downloadsRoot.trimEnd('/')
+        return normPath.equals(normDl, ignoreCase = true) ||
+            normPath.startsWith("$normDl/", ignoreCase = true)
+    }
+
     val ANDROID_DATA_DIR: String
         get() = "$INTERNAL_ROOT/Android/data"
 
@@ -75,7 +85,7 @@ data class FileItem(
     val isDocument: Boolean get() = !isDirectory && extension in StorageConstants.DOCUMENT_EXTENSIONS
     val isWordDocument: Boolean get() = !isDirectory && extension in StorageConstants.WORD_DOCUMENT_EXTENSIONS
     val isInDownloads: Boolean
-        get() = path.startsWith(StorageConstants.DOWNLOADS_DIR, ignoreCase = true)
+        get() = StorageConstants.isInDownloadsPath(path)
 
     fun toFile(): File = File(path)
 
@@ -179,14 +189,32 @@ enum class SortOption(val label: String) {
 
 enum class SearchSortOption(val label: String) {
     RELEVANCE("Relevance"),
-    NEWEST("Newest"),
-    LARGEST("Largest"),
+    DATE("Date"),
+    SIZE("Size"),
+    TYPE("Type"),
     NAME("Name")
 }
 
 enum class SortOrder {
     ASC, DESC
 }
+
+fun buildFileItemComparator(sortOption: SortOption, sortOrder: SortOrder): Comparator<FileItem> {
+    val base = when (sortOption) {
+        SortOption.NAME -> compareBy<FileItem> { it.name.lowercase() }
+        SortOption.DATE -> compareBy<FileItem> { it.lastModifiedMs }.thenBy { it.name.lowercase() }
+        SortOption.SIZE -> compareBy<FileItem> { it.sizeBytes }.thenBy { it.name.lowercase() }
+        SortOption.TYPE -> compareBy<FileItem> { it.extension.lowercase() }.thenBy { it.name.lowercase() }
+    }
+    val ordered = if (sortOrder == SortOrder.ASC) base else base.reversed()
+    return compareByDescending<FileItem> { it.isDirectory }.then(ordered)
+}
+
+fun sortFileItems(
+    items: List<FileItem>,
+    sortOption: SortOption,
+    sortOrder: SortOrder
+): List<FileItem> = items.sortedWith(buildFileItemComparator(sortOption, sortOrder))
 
 enum class ViewMode {
     LIST, GRID

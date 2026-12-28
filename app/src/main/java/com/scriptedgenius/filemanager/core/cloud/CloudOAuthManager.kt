@@ -24,7 +24,8 @@ import java.util.UUID
  */
 class CloudOAuthManager(
     private val context: Context,
-    private val accountPrefs: CloudAccountPreferences
+    private val accountPrefs: CloudAccountPreferences,
+    private val deviceGoogleAuthManager: DeviceGoogleAuthManager
 ) {
     private val secureRandom = SecureRandom()
 
@@ -231,6 +232,9 @@ class CloudOAuthManager(
 
     suspend fun refreshTokenIfNeeded(account: CloudAccount, force: Boolean = false): Result<CloudAccount> =
         withContext(Dispatchers.IO) {
+            if (account.authMode == CloudAuthMode.DEVICE_ACCOUNT) {
+                return@withContext deviceGoogleAuthManager.refreshAccessToken(account, forceClear = force)
+            }
             if (!force && account.accessToken.isNotBlank() && !account.isTokenExpired) {
                 return@withContext Result.success(account)
             }
@@ -283,6 +287,10 @@ class CloudOAuthManager(
         }
 
     suspend fun revokeBestEffort(account: CloudAccount) = withContext(Dispatchers.IO) {
+        if (account.authMode == CloudAuthMode.DEVICE_ACCOUNT) {
+            deviceGoogleAuthManager.revokeBestEffort(account)
+            return@withContext
+        }
         if (account.accessToken.isBlank()) return@withContext
         runCatching {
             when (account.provider) {
